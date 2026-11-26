@@ -1,0 +1,6 @@
+# Uso: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+services:
+  db:
+    ports: ["5432:5432"]
+  api:
+    ports: ["8000:8000"]

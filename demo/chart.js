@@ -1,0 +1,251 @@
+/* Grafico SMC su canvas (nessuna dipendenza esterna). Dati: /api/analysis/smc/chart. */
+(function () {
+  const C = {
+    fvgBull: '46,204,113', fvgBear: '231,76,60', obBull: '52,152,219', obBear: '230,126,34',
+    bos: '#f1c40f', choch: '#9b59b6', eqh: '#e84393', eql: '#00cec9', sweep: '#00bcd4', bad: '#ff5252',
+    up: '#2ecc71', dn: '#e74c3c', grey: '140,148,165',
+  };
+  const LEGEND = [
+    ['FVG rialzista', 'box', C.fvgBull], ['FVG ribassista', 'box', C.fvgBear],
+    ['Order Block rialzista', 'box', C.obBull], ['Order Block ribassista', 'box', C.obBear],
+    ['BOS (confermato)', 'line', C.bos], ['BOS non confermato', 'dot', C.bos],
+    ['CHoCH', 'dash', C.choch], ['CHoCH non conf.', 'dot', C.choch],
+    ['Equal Highs', 'dot', C.eqh], ['Equal Lows', 'dot', C.eql],
+    ['Sweep di liquidità ▲/▼', 'tri', C.sweep], ['Rottura falsa ✗', 'x', C.bad],
+    ['Bolla verde: pressione compratrice (stima)', 'bub', '46,204,113'], ['Bolla rossa: pressione venditrice (stima)', 'bub', '231,76,60'],
+    ['ACC?/DIST? (interpretazione)', 'box', '140,148,165'], ['EMA 21', 'line', '#d4af37'], ['Supporto/Resistenza', 'dot', '#8c94a5'],
+    ['Entry', 'line', '#3b82f6'], ['Stop Loss', 'dash', '#ef4444'], ['Take Profit 1-3', 'dash', '#22c55e'],
+  ];
+  let cv, ctx, data = null, tf = 'M15', hdr = {}, legendEl, placed = [];
+  const layers = { fvg: true, ob: true, struct: true, liq: true, flow: true, ema: true, sr: true, trade: true, unconf: false, closed: false };
+  let until = null, timer = null;
+  let bubbles = [];
+  // etichetta solo se non si sovrappone a una già disegnata
+  function label(txt, x, y, col, font) {
+    ctx.font = font || '10px system-ui'; const w = ctx.measureText(txt).width, r = [x - 1, y - 7, x + w + 1, y + 7];
+    for (const q of placed) if (r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1]) return false;
+    placed.push(r); ctx.fillStyle = col; ctx.fillText(txt, x, y); return true;
+  }
+
+  function idxOf(iso, cs) {
+    const t = Date.parse(iso);
+    if (!cs.length || t <= Date.parse(cs[0].t)) return 0;
+    let lo = 0, hi = cs.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Date.parse(cs[m].t) <= t) lo = m; else hi = m - 1; }
+    return lo;
+  }
+  function rgba(rgb, a) { return 'rgba(' + rgb + ',' + a + ')'; }
+
+  function render() {
+    if (!cv) return;
+    const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H); placed = [];
+    const fg = getComputedStyle(document.body).color;
+    if (!data || !data.candles.length) {
+      ctx.fillStyle = fg; ctx.font = '13px system-ui'; ctx.fillText('Nessun dato per ' + tf, 12, 24); return;
+    }
+    const cs = data.candles, n = cs.length, ml = 4, mr = 56, mt = 8, mb = 18;
+    const pw = W - ml - mr, ph = H - mt - mb, cw = pw / n;
+    let mn = Math.min(...cs.map(c => c.l)), mx = Math.max(...cs.map(c => c.h));
+    if (layers.trade && data.signals) for (const sg of data.signals) for (const v of [sg.sl, sg.tp3, sg.entry]) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+    const pad = (mx - mn) * 0.06 || 1; mn -= pad; mx += pad;
+    const X = i => ml + (i + 0.5) * cw, Y = p => mt + (mx - p) / (mx - mn) * ph;
+    ctx.save(); ctx.beginPath(); ctx.rect(ml, mt, pw, ph); ctx.clip();
+    ctx.font = '10px system-ui'; ctx.textBaseline = 'middle';
+
+    // ---- zone (FVG / OB) ----
+    for (const z of data.zones) {
+      if (z.kind !== 'fvg' && z.kind !== 'ob') continue;
+      if (!layers[z.kind]) continue;
+      if (!layers.closed && (z.state === 'invalidated' || (z.kind === 'fvg' && z.state === 'mitigated'))) continue;
+      const i0 = idxOf(z.anchor_ts, cs), i1 = z.closed_ts ? idxOf(z.closed_ts, cs) : n - 1;
+      const x0 = X(i0) - cw / 2, x1 = X(i1) + cw / 2, yT = Y(z.top), yB = Y(z.bottom);
+      const rgb = z.kind === 'fvg' ? (z.direction === 'bull' ? C.fvgBull : C.fvgBear) : (z.direction === 'bull' ? C.obBull : C.obBear);
+      let fillA = 0.28, line = 0.9, dash = [];
+      if (z.kind === 'fvg') {
+        if (z.state === 'partial') {
+          fillA = 0.12; const sz = z.top - z.bottom, f = z.fill_pct || 0;
+          const uT = z.direction === 'bull' ? z.top - f * sz : z.top, uB = z.direction === 'bull' ? z.bottom : z.bottom + f * sz;
+          ctx.fillStyle = rgba(rgb, 0.34); ctx.fillRect(x0, Y(uT), x1 - x0, Y(uB) - Y(uT));
+        } else if (z.state === 'mitigated') { fillA = 0.05; line = 0.45; dash = [3, 3]; }
+      } else if (z.state === 'mitigated') { fillA = 0.2; dash = [5, 3]; }
+      else if (z.state === 'invalidated') { fillA = 0.08; line = 0.5; dash = [2, 3]; }
+      const col = z.state === 'invalidated' ? C.grey : rgb;
+      ctx.fillStyle = rgba(col, fillA); ctx.fillRect(x0, yT, x1 - x0, yB - yT);
+      ctx.strokeStyle = rgba(col, line); ctx.lineWidth = z.kind === 'ob' ? 1.6 : 1; ctx.setLineDash(dash);
+      ctx.strokeRect(x0, yT, x1 - x0, yB - yT); ctx.setLineDash([]);
+      label((z.kind === 'fvg' ? 'FVG' : 'OB') + (z.direction === 'bull' ? '▲' : '▼') + (z.state === 'partial' ? ' ' + Math.round((z.fill_pct || 0) * 100) + '%' : ''), x0 + 3, yT + 7, rgba(col, 0.95));
+    }
+    // ---- equal highs / lows ----
+    for (const z of data.zones) {
+      if (z.kind !== 'eqh' && z.kind !== 'eql') continue;
+      if (!layers.liq || (z.state === 'swept' && !layers.closed)) continue;
+      const i0 = idxOf(z.anchor_ts, cs), i1 = z.closed_ts ? idxOf(z.closed_ts, cs) : n - 1, y = Y(z.top);
+      const col = z.kind === 'eqh' ? C.eqh : C.eql;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.4; ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(X(i0), y); ctx.lineTo(X(i1), y); ctx.stroke(); ctx.setLineDash([]);
+      label(z.kind === 'eqh' ? 'EQH' : 'EQL', X(i0) + 2, y + (z.kind === 'eqh' ? -7 : 7), col);
+    }
+    // ---- supporti / resistenze ----
+    if (layers.sr && data.levels) {
+      for (const [arr, nm] of [[data.levels.resistance, 'R'], [data.levels.support, 'S']]) for (const l of (arr || [])) {
+        const y = Y(l.price), i0 = idxOf(l.ts, cs);
+        ctx.strokeStyle = 'rgba(140,148,165,.75)'; ctx.lineWidth = 1; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(X(i0), y); ctx.lineTo(X(n - 1) + cw, y); ctx.stroke(); ctx.setLineDash([]);
+        label(nm + ' ' + l.price.toFixed(2), X(n - 1) - 60, y + (nm === 'R' ? -6 : 8), 'rgba(170,176,188,.95)');
+      }
+    }
+    // ---- candele ----
+    for (let i = 0; i < n; i++) {
+      const c = cs[i], up = c.c >= c.o, col = up ? C.up : C.dn, x = X(i);
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, Y(c.h)); ctx.lineTo(x, Y(c.l)); ctx.stroke();
+      const top = Y(Math.max(c.o, c.c)), bh = Math.max(1, Math.abs(Y(c.o) - Y(c.c)));
+      ctx.fillRect(x - cw * 0.35, top, cw * 0.7, bh);
+    }
+    // ---- EMA 21 ----
+    if (layers.ema && data.ema21) {
+      ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 1.6; ctx.beginPath(); let started = false;
+      data.ema21.forEach((v, i) => { if (v == null) return; const y = Y(v); if (!started) { ctx.moveTo(X(i), y); started = true; } else ctx.lineTo(X(i), y); }); ctx.stroke();
+    }
+    // ---- livelli del segnale attivo: entry / SL / TP ----
+    if (layers.trade && data.signals) for (const sg of data.signals) {
+      const lines = [['ENTRY ' + sg.direction, sg.entry, '#3b82f6', []], ['SL', sg.sl, '#ef4444', [6, 3]], ['TP1', sg.tp1, '#22c55e', [6, 3]], ['TP2', sg.tp2, '#22c55e', [6, 3]], ['TP3', sg.tp3, '#22c55e', [6, 3]]];
+      for (const [nm, v, col, dash] of lines) { const y = Y(v); ctx.strokeStyle = col; ctx.lineWidth = nm.startsWith('ENTRY') ? 1.8 : 1.3; ctx.setLineDash(dash); ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(W - mr, y); ctx.stroke(); ctx.setLineDash([]);
+        label(nm + ' ' + v.toFixed(2), ml + 4, y - 7, col, 'bold 10px system-ui'); }
+    }
+    // ---- flusso: zone ACC/DIST e bolle di pressione (stime/interpretazioni) ----
+    bubbles = [];
+    if (layers.flow) {
+      for (const e of data.events) {
+        const d = e.details || {}, i = idxOf(e.ts, cs);
+        if ((e.kind === 'accumulation_candidate' || e.kind === 'distribution_candidate') && d.zone_top !== undefined) {
+          const i0 = Math.max(0, i - (d.window || 20) + 1), x0 = X(i0) - cw / 2, x1 = X(i) + cw / 2, yT = Y(d.zone_top), yB = Y(d.zone_bottom);
+          const acc = e.kind === 'accumulation_candidate';
+          ctx.fillStyle = rgba(C.grey, 0.12); ctx.fillRect(x0, yT, x1 - x0, yB - yT);
+          ctx.strokeStyle = rgba(acc ? C.fvgBull : C.fvgBear, 0.8); ctx.lineWidth = 1; ctx.setLineDash([6, 3]); ctx.strokeRect(x0, yT, x1 - x0, yB - yT); ctx.setLineDash([]);
+          label(acc ? 'ACC?' : 'DIST?', x0 + 3, yB - 7, rgba(acc ? C.fvgBull : C.fvgBear, 0.95), 'bold 10px system-ui');
+          bubbles.push({ x: x0 + 12, y: yB - 7, r: 12, e, zone: true });
+        }
+        if (e.kind !== 'buy_pressure' && e.kind !== 'sell_pressure') continue;
+        const buy = e.kind === 'buy_pressure', r = Math.min(20, 4 + 5 * Math.sqrt(Math.min(Math.max(d.size_ratio || 1, 0.5), 9)));
+        const x = X(i), y = Y(e.price), rgb = buy ? C.fvgBull : C.fvgBear;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fillStyle = rgba(rgb, 0.38); ctx.fill();
+        ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgb(' + rgb + ')'; ctx.stroke();
+        bubbles.push({ x, y, r, e });
+      }
+    }
+    // ---- BOS / CHoCH / sweep / falsi ----
+    for (const e of data.events) {
+      const isSweep = /^sweep/.test(e.kind);
+      if (isSweep ? !layers.liq : !layers.struct) continue;
+      if (/unconfirmed/.test(e.kind) && !layers.unconf) continue;
+      const d = e.details || {}, i = idxOf(e.ts, cs), m = e.kind.match(/^(false_)?(bos|choch)(_unconfirmed|_confirmed)?_(bull|bear)$/);
+      if (m && d.level !== undefined && d.level_ts && !m[1] && m[3] !== '_confirmed') {
+        const unconf = m[3] === '_unconfirmed', col = m[2] === 'bos' ? C.bos : C.choch, y = Y(d.level), i0 = idxOf(d.level_ts, cs);
+        ctx.strokeStyle = col; ctx.lineWidth = unconf ? 1 : 1.8; ctx.setLineDash(unconf ? [1, 3] : m[2] === 'choch' ? [6, 3] : []);
+        ctx.beginPath(); ctx.moveTo(X(i0), y); ctx.lineTo(X(i), y); ctx.stroke(); ctx.setLineDash([]);
+        label((m[2] === 'bos' ? 'BOS' : 'CHoCH') + (unconf ? '?' : '') + (m[4] === 'bull' ? '▲' : '▼'), (X(i0) + X(i)) / 2 - 12, y + (m[4] === 'bull' ? -7 : 8), col, 'bold 10px system-ui');
+      } else if (m && m[3] === '_confirmed') {
+        label('CHoCH✓', X(i) - 14, Y(e.price) + (m[4] === 'bull' ? 14 : -14), C.choch);
+      } else if (m && m[1]) {
+        ctx.fillStyle = C.bad; ctx.font = 'bold 12px system-ui'; ctx.fillText('✗', X(i) - 4, Y(e.price));
+        label('false ' + m[2].toUpperCase(), X(i) + 6, Y(e.price) + (m[4] === 'bull' ? 10 : -10), C.bad);
+      } else if (e.kind === 'sweep_high' || e.kind === 'sweep_low') {
+        const hi = e.kind === 'sweep_high', ex = d.extreme, x = X(i), y = Y(ex) + (hi ? -7 : 7), y0 = Y(d.level);
+        ctx.strokeStyle = C.sweep; ctx.lineWidth = 1; ctx.setLineDash([4, 2]);
+        const p0 = d.pools && d.pools.length ? idxOf(d.pools[0].ts, cs) : Math.max(0, i - 8);
+        ctx.beginPath(); ctx.moveTo(X(p0), y0); ctx.lineTo(x, y0); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = C.sweep; ctx.beginPath();
+        if (hi) { ctx.moveTo(x, y - 5); ctx.lineTo(x - 5, y + 3); ctx.lineTo(x + 5, y + 3); }
+        else { ctx.moveTo(x, y + 5); ctx.lineTo(x - 5, y - 3); ctx.lineTo(x + 5, y - 3); }
+        ctx.fill(); label('SWEEP', x + 7, y, C.sweep);
+      } else if (e.kind === 'sweep_reclaim_high' || e.kind === 'sweep_reclaim_low') {
+        label('↩', X(i) - 3, Y(e.price) + (e.kind.endsWith('high') ? -10 : 10), C.sweep);
+      }
+    }
+    ctx.restore();
+    // ---- assi ----
+    ctx.fillStyle = fg; ctx.font = '10px system-ui'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    for (let k = 0; k <= 4; k++) { const p = mn + (mx - mn) * k / 4; ctx.fillText(p.toFixed(2), W - mr + 4, Y(p)); }
+    ctx.textBaseline = 'alphabetic';
+    const f = s => new Date(s).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    ctx.fillText(f(cs[0].t), ml, H - 4); ctx.textAlign = 'right'; ctx.fillText(f(cs[n - 1].t), W - mr, H - 4); ctx.textAlign = 'left';
+  }
+
+  function tip(b, el) {
+    const d = b.e.details || {}, tag = (t, cls) => { const s = document.createElement('span'); s.className = 'q ' + cls; s.textContent = t; return s; };
+    el.replaceChildren();
+    const line = (...parts) => { const r = document.createElement('div'); for (const p of parts) r.append(typeof p === 'string' ? document.createTextNode(p) : p); el.append(r); return r; };
+    const dt = new Date(b.e.ts).toLocaleString();
+    if (b.zone) {
+      const acc = b.e.kind === 'accumulation_candidate';
+      line(tag(acc ? 'Possibile accumulazione' : 'Possibile distribuzione', 'i'));
+      line(tf + ' · ' + dt + ' · finestra ' + d.window + ' barre');
+      line('Area ' + Number(d.zone_bottom).toFixed(2) + ' – ' + Number(d.zone_top).toFixed(2));
+      line('Flusso netto stimato ' + (d.flow_ratio * 100).toFixed(0) + '% ', tag('STIMA', 'e'));
+      line('Regola: consolidamento + flusso netto stimato oltre ±15%. ', tag('INTERPRETAZIONE', 'i'));
+    } else {
+      const buy = b.e.kind === 'buy_pressure';
+      line(tag(buy ? 'Pressione compratrice' : 'Pressione venditrice', 'i'));
+      line(tf + ' · ' + dt);
+      line('Prezzo O ' + Number(d.open).toFixed(2) + ' H ' + Number(d.high).toFixed(2) + ' L ' + Number(d.low).toFixed(2) + ' C ' + Number(b.e.price).toFixed(2), ' ', tag('OSSERVATO', 'o'));
+      line('BUY ' + d.buy_pct.toFixed(0) + '% / SELL ' + d.sell_pct.toFixed(0) + '% ', tag('STIMA', 'e'), ' (posizione della chiusura nel range)');
+      if (d.size_basis === 'tick_volume') line('Volume tick ' + Math.round(d.volume) + ' (×' + d.size_ratio.toFixed(1) + ' la mediana) ', tag('OSSERVATO', 'o'));
+      else line('Intensità: range ' + d.size_ratio.toFixed(1) + ' ATR ', tag('OSSERVATO', 'o'), ' (nessun volume disponibile dal provider)');
+      line(d.delta_estimate == null ? 'Delta: non disponibile senza volume' : 'Delta stimato ' + Math.round(d.delta_estimate) + ' ', d.delta_estimate == null ? '' : tag('STIMA', 'e'));
+      line('Classificazione di pressione ', tag('INTERPRETAZIONE', 'i'));
+    }
+    const n = line('Non indica ordini di singole banche o fondi. Volume tick spot/CFD ≠ volume COMEX.'); n.className = 'qn';
+  }
+  function hit(ev) {
+    const t = document.getElementById('tip'); if (!t) return;
+    const r = cv.getBoundingClientRect(), px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left, py = (ev.touches ? ev.touches[0].clientY : ev.clientY) - r.top;
+    let best = null, bd = 1e9;
+    for (const b of bubbles) { const dd = Math.hypot(b.x - px, b.y - py); if (dd <= b.r + 5 && dd < bd) { best = b; bd = dd; } }
+    if (!best) { t.style.display = 'none'; return; }
+    tip(best, t); t.style.display = 'block';
+    const w = t.offsetWidth, left = Math.min(Math.max(4, px + 12), cv.clientWidth - w - 4);
+    t.style.left = left + 'px'; t.style.top = Math.max(4, py - t.offsetHeight - 10) + 'px';
+  }
+
+  function buildLegend() {
+    legendEl.replaceChildren();
+    for (const [label, kind, col] of LEGEND) {
+      const s = document.createElement('span'); s.className = 'lg';
+      const sw = document.createElement('i'); sw.className = 'sw ' + kind;
+      const rgb = /^\d/.test(col);
+      if (kind === 'box') { sw.style.background = 'rgba(' + col + ',.35)'; sw.style.border = '1px solid rgb(' + col + ')'; }
+      else if (kind === 'bub') { sw.style.background = 'rgba(' + col + ',.55)'; sw.style.border = '1px solid rgb(' + col + ')'; sw.style.borderRadius = '50%'; sw.style.width = '11px'; sw.style.height = '11px'; }
+      else if (kind === 'tri') { sw.textContent = '▲'; sw.style.color = col; }
+      else if (kind === 'x') { sw.textContent = '✗'; sw.style.color = col; }
+      else { sw.style.borderTop = '2px ' + (kind === 'line' ? 'solid' : kind === 'dash' ? 'dashed' : 'dotted') + ' ' + col; }
+      s.append(sw, label); legendEl.append(s);
+    }
+  }
+
+  async function load(newTf) {
+    if (newTf) tf = newTf;
+    document.querySelectorAll('#tfbtn button').forEach(b => b.classList.toggle('on', b.dataset.tf === tf));
+    try {
+      const r = await fetch('/api/analysis/smc/chart?timeframe=' + tf + '&limit=150' + (until ? '&until=' + encodeURIComponent(until) : ''), { headers: hdr });
+      data = r.ok ? await r.json() : null;
+    } catch (e) { data = null; }
+    render();
+    if (window.FlowPanel) window.FlowPanel.load(tf);
+  }
+
+  window.SMCChart = {
+    init(canvas, legend, headers, opts) {
+      cv = canvas; ctx = cv.getContext('2d'); legendEl = legend; hdr = headers || {}; buildLegend(); until = (opts && opts.until) || null; if (opts && opts.tf) tf = opts.tf;
+      document.querySelectorAll('#tfbtn button').forEach(b => b.onclick = () => load(b.dataset.tf));
+      document.querySelectorAll('#layers input').forEach(i => { i.checked = layers[i.dataset.l]; i.onchange = () => { layers[i.dataset.l] = i.checked; render(); }; });
+      cv.addEventListener('mousemove', hit); cv.addEventListener('click', hit); cv.addEventListener('touchstart', hit, { passive: true });
+      cv.addEventListener('mouseleave', () => { const t = document.getElementById('tip'); if (t) t.style.display = 'none'; });
+      window.removeEventListener('resize', render); window.addEventListener('resize', render);
+      if (timer) clearInterval(timer);
+      load(); if (!until) timer = setInterval(load, 30000);
+    },
+    load, current: () => tf, render,
+  };
+})();

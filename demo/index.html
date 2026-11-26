@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DAVICASH Demo">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex">
+<title>DAVICASH Demo</title>
+<meta name="theme-color" content="#0a0a0b">
+<link rel="stylesheet" href="style.css">
+<style>
+:root{color-scheme:dark}
+#demo-ribbon{position:sticky;top:0;z-index:50;background:#d4af37;color:#111;font:700 12px/1.35 -apple-system,system-ui,sans-serif;text-align:center;padding:6px 12px}
+#demo-ribbon span{font-weight:500}
+header#top{top:var(--rib,28px)}
+</style>
+</head>
+<body>
+<div id="demo-ribbon">DEMO · prezzi, segnali e statistiche sono SIMULATI <span>(COT e calendario: dati reali) · nessun ordine reale</span></div>
+<header id="top">
+  <div class="brand"><span class="logo">◆</span> DAVICASH <small>XAU/USD</small></div>
+  <div id="pills"></div>
+</header>
+<div id="banner"></div>
+<main id="page" tabindex="-1"></main>
+<nav id="tabs" aria-label="Sezioni"></nav>
+<div id="toast" role="status"></div>
+<div id="login" class="overlay" hidden><form class="card login"><div class="brand big">DAVICASH</div><input id="pw" type="password" aria-label="Password"><button class="btn gold" type="submit">Accedi</button><div id="login-err" class="sell"></div></form></div>
+<script src="demo-mock.js"></script>
+<script src="app.js"></script>
+<script src="chart.js"></script>
+<script src="flow.js"></script>
+<script src="pages1.js"></script>
+<script src="pages2.js"></script>
+<script src="pages3.js"></script>
+<script>DC.start();</script>
+
+</body>
+</html>

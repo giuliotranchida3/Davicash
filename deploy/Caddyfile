@@ -1,0 +1,30 @@
+# HTTPS automatico (Let's Encrypt) per il dominio in $DOMAIN. Con DOMAIN=localhost usa un certificato locale.
+{$DOMAIN:localhost} {
+	encode gzip
+	request_body {
+		max_size 1MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss:; img-src 'self' data:; frame-ancestors 'none'"
+		-Server
+	}
+	handle /health {
+		reverse_proxy api:8000
+	}
+	handle_path /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		root * /srv/web
+		file_server
+	}
+	log {
+		output stdout
+		format json
+	}
+}
