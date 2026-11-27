@@ -17,8 +17,15 @@ from davicash.data.timeframes import TF_MINUTES
 from davicash.models import BacktestRun
 from davicash.news.engine import NewsParams
 from davicash.news.service import load_events
+from davicash.radar.view import radar_tfs
 from davicash.trading.backtest import coverage_report, run_backtest
-from davicash.trading.params import InstrumentSpec, RiskParams, SimParams, StrategyParams
+from davicash.trading.params import (
+    InstrumentSpec,
+    RadarParams,
+    RiskParams,
+    SimParams,
+    StrategyParams,
+)
 
 log = structlog.get_logger()
 PERIODS = {"30d": 30, "90d": 90, "6m": 182, "1y": 365}
@@ -57,12 +64,18 @@ async def load_inputs(
     start: datetime,
     end: datetime,
     strat: StrategyParams,
+    radar: RadarParams | None = None,
 ) -> tuple[dict[str, list[FBar]], dict[str, Any]]:
     """Carica i dati e verifica che bastino. Solleva BacktestDataError con il motivo se non bastano."""
     need = {tf, *strat.htf_map.get(tf, ())}
-    warm = max(strat.min_bars * TF_MINUTES[t] for t in need) * 1.5
+    extra = (
+        (radar_tfs(radar) - need) if radar is not None else set()
+    )  # TF del Radar: se mancano il Radar dichiara «n/d», nessun errore
+    warm = max(strat.min_bars * TF_MINUTES[t] for t in need | extra) * 1.5
     from_ = start - timedelta(minutes=warm)
     bars: dict[str, list[FBar]] = {}
+    for t in extra:
+        bars[t] = [_fb(c) for c in await repo.load_range(session, symbol, t, from_, end)]
     for t in need:
         bars[t] = [_fb(c) for c in await repo.load_range(session, symbol, t, from_, end)]
         before = sum(1 for b in bars[t] if b.ts < start)
@@ -96,11 +109,25 @@ async def run_job(
 ) -> None:
     try:
         async with sm() as s:
-            bars, cov = await load_inputs(s, symbol, tf, start, end, strat)
+            radar = await appconfig.load(s, "radar")
+            bars, cov = await load_inputs(s, symbol, tf, start, end, strat, radar)
             events = await load_events(s, start - timedelta(hours=3), end + timedelta(hours=3))
             decay = await appconfig.load(s, "decay")
         res = await asyncio.to_thread(
-            run_backtest, bars, tf, start, end, strat, risk, inst, sim, events, news_p, cov, decay
+            run_backtest,
+            bars,
+            tf,
+            start,
+            end,
+            strat,
+            risk,
+            inst,
+            sim,
+            events,
+            news_p,
+            cov,
+            decay,
+            radar,
         )
         d = res.to_dict()
         d["assumptions"].append(

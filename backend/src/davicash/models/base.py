@@ -330,3 +330,44 @@ class SpreadStat(Base):
     max: Mapped[Decimal] = mapped_column(PRICE)
     last_bid: Mapped[Decimal] = mapped_column(PRICE)
     last_ask: Mapped[Decimal] = mapped_column(PRICE)
+
+
+class RadarSnapshot(Base):
+    """Snapshot deterministico di una decisione (stessi input = stesso id = sha1 del contenuto canonico)."""
+
+    __tablename__ = "radar_snapshots"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # istante della decisione
+    kind: Mapped[str] = mapped_column(String(16))  # signal | blocked
+    signal_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MacroBar(Base):
+    """Barre di strumenti macro (DXY, US10Y) dal provider macro. Nessun dato inventato: vuota se non collegato."""
+
+    __tablename__ = "macro_bars"
+    __table_args__ = (PrimaryKeyConstraint("symbol", "timeframe", "ts_open"),)
+
+    symbol: Mapped[str] = mapped_column(String(16))
+    timeframe: Mapped[str] = mapped_column(String(4))
+    ts_open: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    open: Mapped[Decimal] = mapped_column(PRICE)
+    high: Mapped[Decimal] = mapped_column(PRICE)
+    low: Mapped[Decimal] = mapped_column(PRICE)
+    close: Mapped[Decimal] = mapped_column(PRICE)
+    source: Mapped[str] = mapped_column(String(32))
+
+
+class SystemEvent(Base):
+    """Registro eventi di sistema (es. CIRCUIT BREAKER ATTIVATO). `key` unica = idempotenza."""
+
+    __tablename__ = "system_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(String(32))
+    key: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    detail: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)

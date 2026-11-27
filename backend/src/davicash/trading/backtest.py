@@ -17,12 +17,15 @@ from davicash.analysis.flow.types import FBar
 from davicash.data.market_hours import is_market_open
 from davicash.data.timeframes import TF_MINUTES, session_origin
 from davicash.news.engine import NewsEvent, NewsParams, blackout
+from davicash.radar.adjust import RadarCtx
+from davicash.radar.view import build_view, radar_tfs
 from davicash.trading.context import build_context
 from davicash.trading.paper import TradeResult, simulate
 from davicash.trading.params import (
     STRATEGY_VERSION,
     DecayParams,
     InstrumentSpec,
+    RadarParams,
     RiskParams,
     SimParams,
     StrategyParams,
@@ -128,11 +131,12 @@ def run_backtest(
     news_params: NewsParams | None = None,
     coverage: dict[str, Any] | None = None,
     decay: DecayParams | None = None,
+    radar: RadarParams | None = None,
 ) -> BacktestResult:
     strategy.validate()
     dparams = decay or DecayParams()
     inst.validate()
-    need = {tf, *strategy.htf_map.get(tf, ())}
+    need = {tf, *strategy.htf_map.get(tf, ()), *(radar_tfs(radar) if radar is not None else ())}
     ctx = build_context(bars_by_tf, strategy, need)
     S = ctx.states[tf]
     fine = bars_by_tf.get("M1") or S.bars
@@ -173,7 +177,12 @@ def run_backtest(
             news_blackout=bo.reason if bo.active else None,
             known_fingerprints=frozenset(seen),
         )
-        dec = decide(ctx, tf, i, strategy, risk, inst, AccountState(realized, open_pos), gates)
+        rc = (
+            RadarCtx(build_view(ctx, t, radar, strategy.min_bars), radar)
+            if radar is not None
+            else None
+        )
+        dec = decide(ctx, tf, i, strategy, risk, inst, AccountState(realized, open_pos), gates, rc)
         if dec.kind != "signal":
             counts[dec.kind] += 1
             continue

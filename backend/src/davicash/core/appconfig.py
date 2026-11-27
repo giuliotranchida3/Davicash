@@ -22,6 +22,7 @@ from davicash.trading.params import (
     INSTRUMENT_PRESETS,
     DecayParams,
     InstrumentSpec,
+    RadarParams,
     RiskParams,
     SimParams,
     StrategyParams,
@@ -49,6 +50,7 @@ DEFAULTS: dict[str, Any] = {
     "news": NewsParams,
     "sim": SimParams,
     "decay": DecayParams,
+    "radar": RadarParams,
     "instrument": InstrumentSpec,
 }
 
@@ -135,6 +137,37 @@ def _validate(section: str, obj: Any) -> None:
             ),
             (s.lookback_bars >= 1 and s.validity_bars >= 1, "finestre >= 1"),
             (s.validity_bars <= 200, "candele di validità (Time-Decay) al massimo 200"),
+        ]
+    elif section == "radar":
+        rr: RadarParams = obj
+        checks = [
+            (
+                0 <= rr.post_kz_penalty <= 30 and 0 <= rr.bias_penalty <= 30,
+                "penalità tra 0 e 30 punti",
+            ),
+            (
+                0 <= rr.levels_consumed_penalty <= 30 and 0 <= rr.macro_div_penalty <= 30,
+                "penalità tra 0 e 30 punti",
+            ),
+            (
+                0 <= rr.vol_low_penalty <= 30 and 0 <= rr.vol_extreme_penalty <= 30,
+                "penalità tra 0 e 30 punti",
+            ),
+            (
+                0 < rr.vol_low_pct < rr.vol_high_pct < rr.vol_extreme_pct <= 100,
+                "soglie di percentile non ordinate",
+            ),
+            (rr.vol_window_bars >= 100, "finestra volatilità almeno 100 barre"),
+            (0 <= rr.bias_min_alignment <= 1, "allineamento minimo tra 0 e 1"),
+            (0 <= rr.post_kz_minutes <= 1440, "finestra post-Killzone tra 0 e 1440 minuti"),
+            (
+                all(t in ("M15", "H1", "H4") for t in rr.bias_tfs) and len(rr.bias_tfs) >= 2,
+                "bias: almeno 2 TF tra M15, H1, H4",
+            ),
+            (
+                len(rr.corr_windows) == 3 and all(w >= 8 for w in rr.corr_windows),
+                "finestre di correlazione non valide",
+            ),
         ]
     elif section == "news":
         n: NewsParams = obj

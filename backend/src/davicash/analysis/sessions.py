@@ -134,6 +134,7 @@ def _stats(
         "low": lo,
         "range": round(hi - lo, 5),
         "open": inside[0][1],
+        "close": inside[-1][4],
         "bars": len(inside),
         "coverage": cov,
         "status": status,
@@ -283,4 +284,44 @@ def build_sessions(
             "Fasce orarie convenzionali nei fusi dei mercati (ora legale automatica): non sono flussi "
             "di ordini né dati sui grandi operatori. Massimo/minimo/range sono osservati dalle candele."
         ),
+    }
+
+
+def session_label(ts: datetime) -> str:
+    """Sessione di un istante: tokyo | london | newyork | overlap (Londra+New York) | off (nessuna)."""
+    active = []
+    for sd in SESSIONS:
+        tz = ZoneInfo(sd.tz)
+        loc = ts.astimezone(tz)
+        if loc.weekday() < 5 and sd.start <= loc.time() < sd.end:
+            active.append(sd.key)
+    if "london" in active and "newyork" in active:
+        return "overlap"
+    return active[0] if active else "off"
+
+
+def killzone_state(ts: datetime, enabled: dict[str, bool], post_minutes: int) -> dict[str, Any]:
+    """Sessioni e Killzone attive a `ts` (solo quelle abilitate) e minuti dalla fine dell'ultima Killzone."""
+    act, kz, last_end = [], [], None
+    for sd in SESSIONS:
+        if not enabled.get(sd.key, True):
+            continue
+        tz = ZoneInfo(sd.tz)
+        for d in _day_range(ts - timedelta(days=1), ts, tz):
+            if d.weekday() >= 5:
+                continue
+            a, b = _at(d, sd.start, tz), _at(d, sd.end, tz)
+            if a <= ts < b:
+                act.append(sd.key)
+            ka, kb = _at(d, sd.kz_start, tz), _at(d, sd.kz_end, tz)
+            if ka <= ts < kb:
+                kz.append(sd.key)
+            if kb <= ts and (last_end is None or kb > last_end):
+                last_end = kb
+    mins = int((ts - last_end).total_seconds() // 60) if last_end else None
+    return {
+        "active": sorted(set(act)),
+        "killzone_active": sorted(set(kz)),
+        "minutes_since_killzone_end": mins,
+        "post_killzone": (not kz) and mins is not None and mins <= post_minutes,
     }

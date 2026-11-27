@@ -22,7 +22,7 @@ from davicash.models import (
 from davicash.news.engine import NewsEvent
 from davicash.news.service import save_events
 from davicash.trading.backtest import run_backtest
-from davicash.trading.params import InstrumentSpec, RiskParams, SimParams
+from davicash.trading.params import InstrumentSpec, RadarParams, RiskParams, SimParams
 from davicash.trading.service import TradingService
 from fakes import FakeProvider
 from test_backtest import BARS, M1, RELAXED, START
@@ -30,7 +30,17 @@ from test_backtest import BARS, M1, RELAXED, START
 SYM = "TESTTRD"
 KEYS = ("strategy", "risk", "mode", "sim", "instrument", "news", "notify", "decay", "evaluation:M5")
 END = M1[-1].ts_open + timedelta(minutes=1)
-REF = run_backtest(BARS, "M5", START, END, RELAXED, RiskParams(), InstrumentSpec(), SimParams())
+REF = run_backtest(
+    BARS,
+    "M5",
+    START,
+    END,
+    RELAXED,
+    RiskParams(),
+    InstrumentSpec(),
+    SimParams(),
+    radar=RadarParams(),  # il live applica il Radar (predefinito): il riferimento deve farlo allo stesso modo
+)
 FIRST = REF.trades[0]
 
 

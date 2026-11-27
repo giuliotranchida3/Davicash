@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from davicash.radar.adjust import RadarCtx, radar_adjust
 from davicash.trading.context import MarketContext, TFState
 from davicash.trading.params import STRATEGY_VERSION, InstrumentSpec, RiskParams, StrategyParams
 from davicash.trading.risk import (
@@ -73,6 +74,9 @@ class Decision:
     fingerprint: str | None = None
     explanation: list[str] = field(default_factory=list)
     families: list[str] = field(default_factory=list)
+    radar: dict[str, Any] = field(
+        default_factory=dict
+    )  # controlli del Radar, punti e vista usata (spiegabilità)
 
     @property
     def actionable(self) -> bool:
@@ -322,6 +326,7 @@ def decide(
     inst: InstrumentSpec,
     account: AccountState,
     gates: GateInputs,
+    radar: RadarCtx | None = None,
 ) -> Decision:
     S = ctx.states.get(tf)
     if S is None or S.status != "ok" or i < p.min_bars or S.atr[i] is None or S.ema[i] is None:
@@ -364,12 +369,39 @@ def decide(
         )
     d = "bull" if totals["bull"] >= totals["bear"] else "bear"
     ev, score = evals[d], totals[d]
+    radar_info: dict[str, Any] = {}
+    if radar is not None and radar.params.enabled:
+        # Radar: penalità/blocchi spiegati (nessun bonus: il contesto HTF è già nel punteggio). Si applica alla direzione scelta.
+        adj = radar_adjust(radar, d)
+        radar_info = {
+            "applied": True,
+            "points": adj.points,
+            "score_before": score,
+            "checks": adj.checks,
+            "asof": radar.view.get("asof"),
+        }
+        if adj.points and score >= p.threshold_watch:
+            score = round(max(0.0, score + adj.points), 2)
+        if score >= p.threshold_watch:
+            ev.vetoes.extend(adj.blocks)
+            radar_info["blocks"] = adj.blocks
+    elif radar is not None:
+        radar_info = {
+            "applied": False,
+            "reason": "Radar disattivato nelle impostazioni",
+            "checks": [],
+        }
     chosen = plans[d]
     plan = chosen if isinstance(chosen, TradePlan) else None
     expl = [
         f"{c.label} (+{c.points:.0f}/{c.max_points:.0f})" + (f" – {c.note}" if c.note else "")
         for c in ev.confs.values()
         if c.points > 0
+    ]
+    expl += [
+        f"Radar {c['points']:+.0f}: {c['label']} – {c['detail']}"
+        for c in radar_info.get("checks", [])
+        if c["status"] == "penalty"
     ]
     fams = [f for f, c in ev.confs.items() if c.points > 0]
     base = Decision(
@@ -386,6 +418,7 @@ def decide(
         explanation=expl,
         families=fams,
         fingerprint=_fingerprint(tf, d, ev.anchor),
+        radar=radar_info,
     )
     if score < p.threshold_watch:
         base.reasons = [

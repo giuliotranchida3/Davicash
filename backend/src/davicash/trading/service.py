@@ -26,12 +26,16 @@ from davicash.news.engine import NewsParams, blackout
 from davicash.news.service import load_events
 from davicash.notify import messages as msg
 from davicash.notify.telegram import enqueue
+from davicash.radar.adjust import RadarCtx
+from davicash.radar.service import load_slippage, save_snapshot, snapshot_payload
+from davicash.radar.view import build_view, radar_tfs
 from davicash.trading.context import build_context
 from davicash.trading.paper import SimEvent, TradeResult, simulate
 from davicash.trading.params import (
     STRATEGY_VERSION,
     DecayParams,
     InstrumentSpec,
+    RadarParams,
     RiskParams,
     SimParams,
     StrategyParams,
@@ -104,6 +108,7 @@ def decision_json(d: Decision, mode: str) -> dict[str, Any]:
         "warnings": d.warnings,
         "explanation": d.explanation,
         "families": d.families,
+        "radar": d.radar,
         "mode": mode,
         "plan": d.plan.to_dict() if d.plan else None,
         "confs": {
@@ -195,9 +200,12 @@ class TradingService:
             sim: SimParams = await appconfig.load(s, "sim")
             news_p: NewsParams = await appconfig.load(s, "news")
             decay: DecayParams = await appconfig.load(s, "decay")
+            radar_p: RadarParams = await appconfig.load(s, "radar")
         for tf in strat.signal_tfs:
             async with self.sm() as s:
-                bars = await self._load_bars(s, {tf, *strat.htf_map.get(tf, ())})
+                bars = await self._load_bars(
+                    s, {tf, *strat.htf_map.get(tf, ()), *radar_tfs(radar_p)}
+                )
                 ctx = build_context(bars, strat, set(bars))
                 S = ctx.states[tf]
                 if not S.bars:
@@ -205,7 +213,11 @@ class TradingService:
                 i = len(S.bars) - 1
                 acct = await self.account_state(s, now)
                 gates = await self.gate_inputs(s, now, news_p)
-                dec = decide(ctx, tf, i, strat, risk, inst, acct, gates)
+                view = build_view(
+                    ctx, S.close_ts[i], radar_p, strat.min_bars, slippage=await load_slippage(s)
+                )
+                dec = decide(ctx, tf, i, strat, risk, inst, acct, gates, RadarCtx(view, radar_p))
+                await self._put_setting(s, "radar:view", {**view, "evaluated_at": now.isoformat()})
                 payload = decision_json(dec, mode)
                 await self._put_setting(
                     s, f"evaluation:{tf}", {**payload, "evaluated_at": now.isoformat()}
@@ -214,6 +226,15 @@ class TradingService:
                 if mode == "paper" and dec.kind == "signal":
                     created = await self._create_signal(
                         s, dec, S.close_ts[i], strat, risk, inst, sim, decay, mode
+                    )
+                if dec.radar.get("applied") and (
+                    dec.kind == "signal" or (dec.kind == "blocked" and dec.radar.get("blocks"))
+                ):
+                    snap = snapshot_payload(
+                        dec.kind, tf, STRATEGY_VERSION, payload, view, radar_p.to_dict()
+                    )
+                    payload["radar"]["snapshot_id"] = await save_snapshot(
+                        s, S.close_ts[i], dec.kind, snap, created
                     )
                 await s.commit()
                 out.append({**payload, "signal_id": created})
@@ -262,7 +283,12 @@ class TradingService:
             "families": d.families,
             "confs": decision_json(d, mode)["confs"],
             "plan": plan,
-            "decision": {"scores": d.scores, "warnings": d.warnings, "level": d.level},
+            "decision": {
+                "scores": d.scores,
+                "warnings": d.warnings,
+                "level": d.level,
+                "radar": d.radar,
+            },
             "params_snapshot": {
                 "strategy": strat.to_dict(),
                 "risk": risk.to_dict(),

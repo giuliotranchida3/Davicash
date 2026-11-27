@@ -132,6 +132,51 @@ class DecayParams:
 
 
 @dataclass(frozen=True)
+class RadarParams:
+    """Radar: filtri e correzioni del punteggio che il motore decisionale applica a OGNI segnale.
+
+    Penalità e soglie sono PUNTI DI PARTENZA ragionati, NON validati: vanno verificati con il backtest.
+    Regola d'oro: un'informazione già contata da una famiglia di conferme (es. contesto HTF) non viene contata due volte:
+    qui agisce solo come penalità/blocco, mai come bonus."""
+
+    enabled: bool = True  # master: se False il motore ignora il Radar (restano le sue letture)
+    # --- A: sessioni e Killzone ---
+    session_filter: bool = (
+        False  # se True: nuovi segnali solo con almeno una sessione abilitata attiva
+    )
+    sess_tokyo: bool = True
+    sess_london: bool = True
+    sess_newyork: bool = True
+    post_kz_minutes: int = (
+        180  # «dopo una Killzone» = entro N minuti dalla fine dell'ultima Killzone abilitata
+    )
+    post_kz_penalty: float = 5.0  # punti sottratti dal punteggio
+    # --- C: bias multi-timeframe e liquidità HTF ---
+    bias_tfs: tuple[str, ...] = ("M15", "H1", "H4")
+    bias_min_alignment: float = 0.34  # sotto questa quota di TF concordi con il segnale: penalità
+    bias_penalty: float = 8.0
+    levels_consumed_penalty: float = 6.0  # la liquidità HTF dal lato del target è già stata presa
+    # --- D: regime di volatilità ---
+    vol_window_bars: int = 1000  # finestra storica del percentile (barre M15)
+    vol_low_pct: float = 20.0
+    vol_high_pct: float = 80.0
+    vol_extreme_pct: float = 95.0
+    vol_low_penalty: float = 5.0
+    vol_extreme_penalty: float = 10.0
+    vol_extreme_block: bool = False  # se True: volatilità estrema blocca il segnale
+    # --- E: macro (DXY / US10Y) ---
+    macro_enabled: bool = True
+    corr_windows: tuple[int, int, int] = (16, 96, 480)  # barre M15: 4 ore, 1 giorno, 5 giorni
+    corr_min_abs: float = 0.3  # sotto: correlazione non significativa
+    macro_div_penalty: float = 5.0
+    # --- E: slippage ---
+    slippage_warn_atr: float = 0.15  # slippage medio osservato oltre il 15% dell'ATR: avviso
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class InstrumentSpec:
     """Specifica contratto. I broker differiscono: verificare SEMPRE con il proprio broker."""
 
