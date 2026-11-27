@@ -1,6 +1,6 @@
 /* DAVICASH – nucleo dell'interfaccia: autenticazione, router, stato globale, utilità. Nessun dato dimostrativo. */
 (function () {
-  const PAGES = [['dashboard', '◈', 'Dashboard'], ['live', '▤', 'Live'], ['signals', '⚑', 'Segnali'], ['smart', '◆', 'Smart Money'], ['volume', '≋', 'Volumi'],
+  const PAGES = [['dashboard', '◈', 'Dashboard'], ['live', '▤', 'Live'], ['radar', '◎', 'Radar'], ['signals', '⚑', 'Segnali'], ['smart', '◆', 'Smart Money'], ['volume', '≋', 'Volumi'],
     ['news', '✉', 'News'], ['journal', '☰', 'Journal'], ['stats', '∿', 'Statistiche'], ['settings', '⚙', 'Impostazioni']];
   const ev = {};
   const DC = window.DC = {

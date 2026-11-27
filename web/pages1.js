@@ -93,7 +93,7 @@
   DC.page('live', {
     render(root, q) {
       const tfs = ['M1', 'M5', 'M15', 'H1', 'H4', 'D1'];
-      const L = [['fvg', 'FVG'], ['ob', 'Order Block'], ['struct', 'BOS/CHoCH'], ['liq', 'Liquidità'], ['flow', 'Bolle'], ['ema', 'EMA 21'], ['sr', 'Supp/Res'], ['trade', 'Entry/SL/TP'], ['unconf', 'Non confermati'], ['closed', 'Zone chiuse']];
+      const L = [['fvg', 'FVG'], ['ob', 'Order Block'], ['struct', 'BOS/CHoCH'], ['liq', 'Liquidità'], ['flow', 'Bolle'], ['ema', 'EMA 21'], ['sr', 'Supp/Res'], ['htf', 'Livelli HTF'], ['trade', 'Entry/SL/TP'], ['unconf', 'Non confermati'], ['closed', 'Zone chiuse']];
       const banner = h('div', { class: 'warnbox', hidden: !q.until }, q.until ? 'Grafico storico fino al ' + fmt.t(q.until) + ' (riferimento di un segnale del journal). ' : '', h('a', { href: '#live', class: 'gold' }, 'Torna al grafico live'));
       const lsGet = () => { try { return localStorage.getItem('dc_sess') === '1'; } catch (e) { return false; } };
       const lsSet = on => { try { localStorage.setItem('dc_sess', on ? '1' : '0'); } catch (e) { /* storage non disponibile: la scelta vale per questa visita */ } };
@@ -180,9 +180,9 @@
       (async () => { try {
         const d = await DC.api('/analysis/institutional');
         inst.replaceChildren(h('b', {}, 'Flussi istituzionali · dati verificabili'),
-          d.available ? h('div', {}, h('div', { class: 'small mut' }, d.source + ' · report del ' + d.report_date + ' (' + d.published_lag + ')'),
-            h('table', {}, h('thead', {}, h('tr', {}, ['Categoria', 'Mercato', 'Posizione', 'Netto', 'Var. sett.'].map(x => h('th', { class: ['Netto', 'Var. sett.'].includes(x) ? 'right' : '' }, x)))),
-              h('tbody', {}, d.items.map(i => h('tr', {}, h('td', {}, i.operator), h('td', {}, i.market), h('td', { class: i.position === 'NET LONG' ? 'buy' : i.position === 'NET SHORT' ? 'sell' : '' }, i.position), h('td', { class: 'right' }, fmt.n(i.net_contracts, 0)), h('td', { class: 'right' }, (i.change_net_week >= 0 ? '+' : '') + fmt.n(i.change_net_week, 0)))))),
+          d.available ? h('div', {}, h('div', { class: 'small mut' }, d.source + ' · report del ' + d.report_date + ' (' + d.published_lag + ') · mercato: ' + (d.items[0] ? d.items[0].market : 'COMEX Gold')),
+            h('div', { class: 'tscroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Categoria', 'Posizione', 'Netto', 'Var. sett.'].map(x => h('th', { class: ['Netto', 'Var. sett.'].includes(x) ? 'right' : '' }, x)))),
+              h('tbody', {}, d.items.map(i => h('tr', {}, h('td', {}, i.operator), h('td', { class: i.position === 'NET LONG' ? 'buy' : i.position === 'NET SHORT' ? 'sell' : '' }, i.position), h('td', { class: 'right' }, fmt.n(i.net_contracts, 0)), h('td', { class: 'right' }, (i.change_net_week >= 0 ? '+' : '') + fmt.n(i.change_net_week, 0))))))),
             h('div', { class: 'small mut' }, d.note))
           : h('div', { class: 'small warn' }, 'COT non disponibile: ' + d.reason),
           h('div', { class: 'small', style: 'margin-top:6px' }, 'Non disponibile:'), h('ul', { class: 'why' }, d.not_available.map(x => h('li', { class: 'mut' }, x))),

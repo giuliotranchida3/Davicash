@@ -144,6 +144,25 @@
           h('label', { class: 'chk' }, h('input', { id: 'd-liq', type: 'checkbox', checked: dc.liquidity_check }), 'Annulla se la liquidità-obiettivo è già stata consumata'),
           h('button', { class: 'btn gold', style: 'margin-top:10px', onclick: async () => { try { await DC.api('/settings/strategy', { method: 'PUT', body: { validity_bars: Math.round(nv('d-bars')) } }); await DC.api('/settings/decay', { method: 'PUT', body: { tp1_before_entry: ck('d-tp1'), liquidity_check: ck('d-liq') } }); DC.toast('Salvato: vale per i nuovi segnali', 'ok'); } catch (e) { DC.toast(e.message, 'err'); } } }, 'Salva Time-Decay'),
           h('div', { class: 'small mut' }, 'I segnali già generati mantengono i parametri con cui sono nati.'));
+        const rd = S.radar, ck2 = (id, lab, val) => h('label', { class: 'chk' }, h('input', { id, type: 'checkbox', checked: val }), lab);
+        const radarCard = h('div', { class: 'card' }, h('b', {}, 'Radar: filtri e penalità sul punteggio (parametri avanzati)'),
+          h('div', { class: 'small mut' }, 'Valori di partenza NON validati: verificali con il backtest. Il Radar può solo penalizzare o bloccare un segnale, mai aggiungere punti. Dettagli e decisioni sono nella sezione Radar.'),
+          ck2('rd-en', 'Radar attivo nel motore decisionale', rd.enabled), ck2('rd-filter', 'Filtro sessioni: nuovi segnali solo con una sessione abilitata attiva', rd.session_filter),
+          h('div', { class: 'row', style: 'gap:12px;flex-wrap:wrap' }, ck2('rd-tk', 'Asia', rd.sess_tokyo), ck2('rd-ln', 'Londra', rd.sess_london), ck2('rd-ny', 'New York', rd.sess_newyork)),
+          h('div', { class: 'grid c3' }, input('rd-kzm', 'Minuti «dopo Killzone»', 'number', rd.post_kz_minutes, { step: '1' }), input('rd-kzp', 'Penalità dopo Killzone (punti)', 'number', rd.post_kz_penalty),
+            input('rd-ba', 'Allineamento bias minimo (%)', 'number', Math.round(rd.bias_min_alignment * 100), { step: '1' }), input('rd-bp', 'Penalità bias (punti)', 'number', rd.bias_penalty), input('rd-lp', 'Penalità liquidità consumata (punti)', 'number', rd.levels_consumed_penalty),
+            input('rd-vl', 'Percentile volatilità bassa', 'number', rd.vol_low_pct), input('rd-vh', 'Percentile alta', 'number', rd.vol_high_pct), input('rd-ve', 'Percentile estrema', 'number', rd.vol_extreme_pct),
+            input('rd-vlp', 'Penalità vol. bassa (punti)', 'number', rd.vol_low_penalty), input('rd-vep', 'Penalità vol. estrema (punti)', 'number', rd.vol_extreme_penalty), input('rd-md', 'Penalità divergenza DXY/US10Y (punti)', 'number', rd.macro_div_penalty),
+            input('rd-co', 'Correlazione minima significativa (|r|)', 'number', rd.corr_min_abs), input('rd-sw', 'Avviso slippage (frazione di ATR)', 'number', rd.slippage_warn_atr)),
+          ck2('rd-veb', 'Volatilità estrema BLOCCA il segnale (invece di penalizzarlo)', rd.vol_extreme_block), ck2('rd-mac', 'Considera DXY/US10Y (se collegati)', rd.macro_enabled),
+          h('button', { class: 'btn gold', style: 'margin-top:10px', onclick: () => save('radar', () => ({ enabled: ck('rd-en'), session_filter: ck('rd-filter'), sess_tokyo: ck('rd-tk'), sess_london: ck('rd-ln'), sess_newyork: ck('rd-ny'), post_kz_minutes: Math.round(nv('rd-kzm')), post_kz_penalty: nv('rd-kzp'),
+            bias_min_alignment: nv('rd-ba') / 100, bias_penalty: nv('rd-bp'), levels_consumed_penalty: nv('rd-lp'), vol_low_pct: nv('rd-vl'), vol_high_pct: nv('rd-vh'), vol_extreme_pct: nv('rd-ve'), vol_low_penalty: nv('rd-vlp'), vol_extreme_penalty: nv('rd-vep'), macro_div_penalty: nv('rd-md'),
+            corr_min_abs: nv('rd-co'), slippage_warn_atr: nv('rd-sw'), vol_extreme_block: ck('rd-veb'), macro_enabled: ck('rd-mac') }), 'Radar salvato') }, 'Salva Radar'));
+        const tradeCard = h('div', { class: 'card' }, h('b', {}, 'Gestione trade: divisione lotti e break-even'),
+          h('div', { class: 'small mut' }, 'La somma deve essere sempre 100%. Valgono per i nuovi segnali; quelli già generati mantengono i loro parametri.'),
+          h('div', { class: 'grid c3' }, input('tp-1', 'Lotti chiusi a TP1 (%)', 'number', Math.round(r.tp_split[0] * 100), { step: '1' }), input('tp-2', 'Lotti chiusi a TP2 (%)', 'number', Math.round(r.tp_split[1] * 100), { step: '1' }), input('tp-3', 'Lotti chiusi a TP3 (%)', 'number', Math.round(r.tp_split[2] * 100), { step: '1' })),
+          ck2('be-on', 'Break-even automatico: dopo TP1 lo stop va a pareggio', r.breakeven_after_tp1), ck2('be-net', 'Pareggio NETTO: copre le commissioni dei lotti rimasti (con commissione impostata nei costi simulati)', r.breakeven_net),
+          h('button', { class: 'btn gold', style: 'margin-top:10px', onclick: () => { const t = [nv('tp-1'), nv('tp-2'), nv('tp-3')]; if (Math.abs(t[0] + t[1] + t[2] - 100) > 0.01) { DC.toast('La somma delle quote deve essere 100% (ora ' + (t[0] + t[1] + t[2]) + '%)', 'err'); return; } save('risk', () => ({ tp_split: t.map(x => x / 100), breakeven_after_tp1: ck('be-on'), breakeven_net: ck('be-net') }), 'Gestione trade salvata'); } }, 'Salva gestione trade'));
         const newsCard = h('div', { class: 'card' }, h('b', {}, 'Filtro notizie'), h('label', { class: 'chk' }, h('input', { id: 'n-en', type: 'checkbox', checked: nw.enabled }), 'Sospendi i nuovi segnali attorno agli eventi'),
           h('div', { class: 'grid c3' }, input('n-b', 'Minuti prima', 'number', nw.before_min), input('n-a', 'Minuti dopo', 'number', nw.after_min), h('div', {}, h('label', { class: 'f' }, 'Impatto minimo'), h('select', { id: 'n-i' }, ['high', 'medium', 'low'].map(x => h('option', { value: x, selected: x === nw.min_impact }, { high: 'Alto', medium: 'Medio', low: 'Basso' }[x])))))
           , h('div', { class: 'small mut' }, 'Finestre estese (min prima/dopo): ' + Object.entries(nw.extended).map(([k, x]) => k + ' ' + x[0] + '/' + x[1]).join(' · ')),
@@ -160,7 +179,7 @@
           h('div', { class: 'small' }, 'Autenticazione: ' + (sys.auth.required ? 'attiva' : 'NON attiva (solo sviluppo)') + ' · Telegram in coda ' + sys.telegram.pending + ', falliti ' + sys.telegram.failed + ' · ' + sys.live_trading),
           h('details', {}, h('summary', {}, 'Ultimi accessi'), h('table', {}, h('tbody', {}, sys.recent_access.map(a => h('tr', {}, h('td', {}, fmt.t(a.ts)), h('td', {}, a.ip), h('td', {}, a.event)))))),
           sys.auth.required ? h('button', { class: 'btn sm', style: 'margin-top:8px', onclick: () => { try { sessionStorage.removeItem('dc_jwt'); } catch (e) { /* nessuno */ } DC.token = ''; location.reload(); } }, 'Esci') : null);
-        box.replaceChildren(modeCard, riskCard, stratCard, decayCard, newsCard, insCard, costCard, notifCard, sysCard);
+        box.replaceChildren(modeCard, riskCard, tradeCard, stratCard, decayCard, radarCard, newsCard, insCard, costCard, notifCard, sysCard);
       };
       root.append(h('h2', {}, 'Impostazioni'), box); load();
     },

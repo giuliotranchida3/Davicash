@@ -154,3 +154,69 @@ async def test_snapshot_endpoints_404_and_empty_list():
     await clean()
     assert (await get("/radar/snapshots/" + "0" * 40)).status_code == 404
     assert (await get("/radar/snapshots")).json() == {"snapshots": []}
+
+
+async def test_radar_page_survives_incomplete_trade_data_and_skips_it():
+    """Regressione: un'operazione con piano/risultato incompleto (es. precedente agli aggiornamenti) non deve far cadere il Radar."""
+    from datetime import UTC, datetime
+
+    await clean()
+    t = datetime(2026, 1, 13, 10, tzinfo=UTC)
+    async with get_sessionmaker()() as s:
+        base = {
+            "symbol": get_settings().symbol,
+            "timeframe": "M15",
+            "direction": "BUY",
+            "score": 70,
+            "level": "interesting",
+            "bar_ts": t,
+            "created_ts": t,
+            "valid_until": t,
+            "entry": 2000,
+            "entry_type": "limit",
+            "sl": 1998,
+            "tp1": 2002,
+            "tp2": 2004,
+            "tp3": 2006,
+            "lots": 0.1,
+            "risk_amount": 50,
+            "risk_pct": 0.5,
+            "mode": "paper",
+            "strategy_version": "strategy-2",
+            "explanation": [],
+            "families": [],
+            "confs": {},
+            "decision": {},
+            "params_snapshot": {},
+            "filled": True,
+            "opened_ts": t,
+            "status": "closed_sl",
+            "closed_ts": t,
+            "pnl": -50,
+        }
+        ev = [{"ts": t.isoformat(), "type": "entry", "price": 2000.1, "lots": 0.1, "note": ""}]
+        s.add(
+            Signal(**base, fingerprint="inc1".ljust(20, "x"), plan={}, result={"events": ev})
+        )  # piano senza prezzo di ingresso
+        s.add(
+            Signal(
+                **base,
+                fingerprint="inc2".ljust(20, "x"),
+                plan={"entry": 2000.0, "sl": 1998.0},
+                result={"events": [{"type": "entry"}]},
+            )
+        )  # evento senza prezzo
+        s.add(
+            Signal(
+                **base,
+                fingerprint="ok3".ljust(20, "x"),
+                plan={"entry": 2000.0, "sl": 1998.0},
+                result={"events": ev},
+            )
+        )  # completo
+        await s.commit()
+    r = await get("/radar")
+    assert r.status_code == 200
+    sl = r.json()["modules"]["E"]["slippage"]
+    assert sl["count"] == 1 and sl["source"] == "simulated"  # solo l'operazione completa
+    await clean()

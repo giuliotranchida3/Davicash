@@ -36,40 +36,48 @@ async def slippage_records(s: AsyncSession, limit: int = 200) -> list[dict[str, 
     )
     out: list[dict[str, Any]] = []
     for x in reversed(rows):
-        plan: dict[str, Any] = dict(x.plan)
-        res: dict[str, Any] = dict(x.result or {})
-        events: list[dict[str, Any]] = list(res.get("events", []))
-        entry = next(
-            (e for e in events if e["type"] == "entry" and e.get("price") is not None), None
-        )
-        if entry is not None and x.opened_ts is not None:
+        try:
+            out.extend(_signal_slippage(x))
+        except (KeyError, TypeError, ValueError):
+            continue  # dati incompleti (es. segnale precedente agli aggiornamenti): saltato, mai inventato né causa di errore
+    return out
+
+
+def _signal_slippage(x: Signal) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    plan: dict[str, Any] = dict(x.plan)
+    res: dict[str, Any] = dict(x.result or {})
+    events: list[dict[str, Any]] = list(res.get("events", []))
+    entry = next((e for e in events if e["type"] == "entry" and e.get("price") is not None), None)
+    if entry is None or x.opened_ts is None:
+        return out
+    out.append(
+        {
+            "signal_id": x.id,
+            "ts": x.opened_ts.isoformat(),
+            "session": session_label(x.opened_ts),
+            "direction": x.direction,
+            "kind": "entry",
+            "requested": float(plan["entry"]),
+            "executed": float(entry["price"]),
+            "source": "simulated",
+        }
+    )
+    for e in events:
+        if e["type"] in ("sl", "be") and e.get("price") is not None:
+            requested = float(plan["sl"]) if e["type"] == "sl" else float(entry["price"])
             out.append(
                 {
                     "signal_id": x.id,
-                    "ts": x.opened_ts.isoformat(),
-                    "session": session_label(x.opened_ts),
+                    "ts": e["ts"],
+                    "session": session_label(datetime.fromisoformat(e["ts"])),
                     "direction": x.direction,
-                    "kind": "entry",
-                    "requested": float(plan["entry"]),
-                    "executed": float(entry["price"]),
+                    "kind": "stop",
+                    "requested": requested,
+                    "executed": float(e["price"]),
                     "source": "simulated",
                 }
             )
-            for e in events:
-                if e["type"] in ("sl", "be") and e.get("price") is not None:
-                    requested = float(plan["sl"]) if e["type"] == "sl" else float(entry["price"])
-                    out.append(
-                        {
-                            "signal_id": x.id,
-                            "ts": e["ts"],
-                            "session": session_label(datetime.fromisoformat(e["ts"])),
-                            "direction": x.direction,
-                            "kind": "stop",
-                            "requested": requested,
-                            "executed": float(e["price"]),
-                            "source": "simulated",
-                        }
-                    )
     return out
 
 

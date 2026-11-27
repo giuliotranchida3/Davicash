@@ -111,6 +111,9 @@ async def test_institutional_unavailable_without_cot_and_real_data_with_it():
     )
     assert mm["kind"] == "observed" and mm["net_contracts"] == mm["long"] - mm["short"]
     assert all("BUY" not in i["position"] and "SELL" not in i["position"] for i in r["items"])
+    assert all(
+        "_" not in i["operator"] for i in r["items"]
+    )  # nessun nome grezzo di categoria nell'interfaccia
     assert any("singole banche" in x for x in r["not_available"])
     assert "non un'operazione" in r["note"]
     await clean()

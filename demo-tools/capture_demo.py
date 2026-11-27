@@ -27,5 +27,24 @@ for d in (30,90,365):
 for tf in ("M1","M5","M15","H1","H4","D1"):
     for lim in (150,300): get(f"/analysis/smc/chart?timeframe={tf}&limit={lim}")
     get(f"/analysis/events?category=flow&timeframe={tf}&limit=30"); get(f"/flow/overview?timeframe={tf}&bars=150")
+# --- Radar, sessioni, spread, flussi istituzionali, Time-Decay ---
+from datetime import timedelta as _td
+for p in ["/radar","/radar/snapshots?limit=10","/radar/walkforward","/analysis/institutional","/market/spread?minutes=60","/analysis/sessions","/signals?limit=12"]: get(p)
+for x in out["/radar/snapshots?limit=10"]["snapshots"]: get(f"/radar/snapshots/{x['id']}")
+# MAE/MFE: tutte le combinazioni di filtri (come le costruisce l'interfaccia: sessione, giorno, strategia, direzione, TF)
+import itertools
+opt=out["/radar"]["modules"]["H"]["options"]; keys=["session","weekday","strategy","direction","tf"]
+for combo in itertools.product(*[[None]+opt[k] for k in keys]):
+    q="&".join(f"{k}={urllib.parse.quote(v)}" for k,v in zip(keys,combo) if v)
+    if q: get("/radar/excursions?"+q)
+# sessioni per ogni grafico registrato (la demo le ritrova dalla prima candela del grafico)
+TFM={"M1":1,"M5":5,"M15":15,"H1":60,"H4":240}
+for tf,mins in TFM.items():
+    for lim in (150,300):
+        ch=out.get(f"/analysis/smc/chart?timeframe={tf}&limit={lim}")
+        if not ch or not ch["candles"]: continue
+        a=ch["candles"][0]["t"]; b=(datetime.fromisoformat(ch["candles"][-1]["t"])+_td(minutes=mins)).isoformat()
+        r2=c.get("/analysis/sessions",params={"t_from":a,"t_to":b})
+        if r2.status_code==200: out[f"sessions|{tf}|{lim}"]=r2.json()
 json.dump({"build_now":now.isoformat(),"responses":out},open("/tmp/demo-data.json","w"),ensure_ascii=False)
 import os; print("risposte:",len(out),"dimensione KB:",os.path.getsize("/tmp/demo-data.json")//1024)

@@ -17,8 +17,10 @@
     ['Entry', 'line', '#3b82f6'], ['Stop Loss', 'dash', '#ef4444'], ['Take Profit 1-3', 'dash', '#22c55e'],
   ];
   let cv, ctx, data = null, tf = 'M15', hdr = {}, legendEl, placed = [];
-  const layers = { sess: false, fvg: true, ob: true, struct: true, liq: true, flow: true, ema: true, sr: true, trade: true, unconf: false, closed: false };
+  const layers = { sess: false, htf: true, fvg: true, ob: true, struct: true, liq: true, flow: true, ema: true, sr: true, trade: true, unconf: false, closed: false };
   let until = null, timer = null;
+  let htf = null, htfAt = 0; // livelli di liquidità HTF dal Radar (PDH/PDL/PWH/PWL/Midnight Open)
+  const HTF_COL = { PDH: '#fbbf24', PDL: '#fbbf24', PWH: '#fb7185', PWL: '#fb7185' };
   let sess = null; // sessioni di mercato (indicatore LIVE CHRONO), calcolate dal backend sulle candele reali
   const TFMS = { M1: 60e3, M5: 300e3, M15: 900e3, H1: 3600e3, H4: 14400e3 };
   const SESS_RGB = { tokyo: '59,130,246', london: '212,175,55', newyork: '34,197,94' };
@@ -115,6 +117,31 @@
     ctx.restore();
   }
 
+  /** Livelli HTF: solo vista live (non storica); dati del Radar calcolati dal motore sulle candele reali. */
+  async function loadHtf(force) {
+    if (!layers.htf || until) { htf = null; return; }
+    if (!force && htf && Date.now() - htfAt < 60000) return;
+    try {
+      const r = await fetch('/api/radar', { headers: hdr }), j = r.ok ? await r.json() : null;
+      const c = j && j.modules && j.modules.C && j.modules.C.levels;
+      htf = c && c.available ? { levels: c.levels, midnight: c.midnight_open, evaluated: j.view && j.view.evaluated_at } : null; htfAt = Date.now();
+    } catch (e) { htf = null; }
+  }
+  function drawHtf(mn, mx, Y, ml, pw) {
+    if (!htf) return;
+    const right = ml + pw; ctx.save(); ctx.textBaseline = 'middle';
+    const items = [...htf.levels.map(x => ({ key: x.key, price: x.price, consumed: x.consumed, col: HTF_COL[x.key] || '#fbbf24' }))];
+    if (htf.midnight && !layers.sess) items.push({ key: 'Midnight Open', price: htf.midnight.price, consumed: false, col: OPEN_COL.midnight });
+    for (const it of items) {
+      if (it.price < mn || it.price > mx) continue;
+      const y = Y(it.price); ctx.strokeStyle = it.col; ctx.globalAlpha = it.consumed ? 0.45 : 0.95; ctx.lineWidth = 1.3; ctx.setLineDash(it.consumed ? [2, 5] : [8, 3]);
+      ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(right, y); ctx.stroke(); ctx.setLineDash([]);
+      const t = it.key + ' ' + it.price.toFixed(2) + (it.consumed ? ' · consumata' : ''); ctx.globalAlpha = 1;
+      for (const dy of [-6, 7, -18, 19]) if (label(t, ml + pw - ctx.measureText(t).width - 4, y + dy, it.col, '9px system-ui')) break;
+    }
+    ctx.restore();
+  }
+
   async function loadSessions() {
     if (!layers.sess || !data || !data.candles || !data.candles.length || !TFMS[tf]) { sess = null; return; }
     const cs = data.candles, a = cs[0].t, b = new Date(Date.parse(cs[cs.length - 1].t) + TFMS[tf]).toISOString();
@@ -147,6 +174,7 @@
     ctx.save(); ctx.beginPath(); ctx.rect(ml, mt, pw, ph); ctx.clip();
     ctx.font = '10px system-ui'; ctx.textBaseline = 'middle';
     if (layers.sess) drawSessions(cs, X, Y, ml, mt, pw, ph, cw, mn, mx);
+    if (layers.htf) drawHtf(mn, mx, Y, ml, pw);
 
     // ---- zone (FVG / OB) ----
     for (const z of data.zones) {
@@ -446,6 +474,7 @@
     view: () => view && { ml: view.ml, mt: view.mt, pw: view.pw, ph: view.ph, mn: view.mn, mx: view.mx, n: view.n, cw: view.cw },
   };
 
+  const LEGEND_HTF = [['PDH/PDL (giorno prec.)', 'dash', '#fbbf24'], ['PWH/PWL (settimana prec.)', 'dash', '#fb7185'], ['Livello consumato', 'dot', '#9aa0aa']];
   const LEGEND_SESS = [
     ['Tokyo', 'box', '59,130,246'], ['Londra', 'box', '212,175,55'], ['New York', 'box', '34,197,94'],
     ['Killzone (striscia in basso)', 'box', '150,150,150'], ['Overlap Londra/New York', 'dash', '#ffffff'],
@@ -453,7 +482,7 @@
   ];
   function buildLegend() {
     legendEl.replaceChildren();
-    for (const [label, kind, col] of (layers.sess ? [...LEGEND, ...LEGEND_SESS] : LEGEND)) {
+    for (const [label, kind, col] of [...LEGEND, ...(layers.sess ? LEGEND_SESS : []), ...(layers.htf ? LEGEND_HTF : [])]) {
       const s = document.createElement('span'); s.className = 'lg';
       const sw = document.createElement('i'); sw.className = 'sw ' + kind;
       const rgb = /^\d/.test(col);
@@ -474,6 +503,7 @@
       data = r.ok ? await r.json() : null;
     } catch (e) { data = null; }
     if (layers.sess) await loadSessions();
+    if (layers.htf) await loadHtf();
     render();
     if (window.FlowPanel) window.FlowPanel.load(tf);
   }
@@ -482,7 +512,7 @@
     init(canvas, legend, headers, opts) {
       fibLoad(); fibSel = null; fibMode = 'idle'; fibDrag = null; lock = null; cv = canvas; ctx = cv.getContext('2d'); legendEl = legend; hdr = headers || {}; layers.sess = !!(opts && opts.sessions); buildLegend(); until = (opts && opts.until) || null; if (opts && opts.tf) tf = opts.tf;
       document.querySelectorAll('#tfbtn button').forEach(b => b.onclick = () => load(b.dataset.tf));
-      document.querySelectorAll('#layers input').forEach(i => { i.checked = layers[i.dataset.l]; i.onchange = () => { layers[i.dataset.l] = i.checked; render(); }; });
+      document.querySelectorAll('#layers input').forEach(i => { i.checked = layers[i.dataset.l]; i.onchange = () => { layers[i.dataset.l] = i.checked; if (i.dataset.l === 'htf') { buildLegend(); if (i.checked) loadHtf(true).then(render); } render(); }; });
       cv.addEventListener('pointerdown', fibDown); cv.addEventListener('pointermove', fibMove); cv.addEventListener('pointerup', fibUp); cv.addEventListener('pointercancel', fibUp);
       if (!window.__fibKeys) { window.__fibKeys = true; document.addEventListener('keydown', fibKey); }
       cv.addEventListener('mousemove', hit); cv.addEventListener('click', hit); cv.addEventListener('touchstart', hit, { passive: true });

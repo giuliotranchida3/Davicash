@@ -107,6 +107,7 @@ CATEGORY_IT = {
     "swap_dealers": "Swap Dealers (banche/dealer)",
     "producer_merchant": "Produttori/commercianti (Producer/Merchant)",
     "other_reportables": "Altri operatori segnalati",
+    "non_reportable": "Non segnalati (piccoli operatori)",
 }
 
 

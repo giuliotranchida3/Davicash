@@ -48,3 +48,11 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:6px}
 .decay{margin:4px 0}.decay-row{border-top:1px solid var(--line);padding:8px 0}.decay-row:first-child{border-top:0}
 #chart-tools{margin-bottom:8px}#btn-sess[aria-pressed=true]{background:var(--gold);color:#111;border-color:var(--gold)}
 #btn-fib[aria-pressed=true]{background:var(--gold);color:#111;border-color:var(--gold)}#fib-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px}#fib-bar span{flex:1 1 180px}
+
+.rgrid{display:grid;gap:12px;grid-template-columns:1fr;align-items:start}@media(min-width:720px){.rgrid{grid-template-columns:repeat(2,1fr)}}@media(min-width:1180px){.rgrid{grid-template-columns:repeat(3,1fr)}}
+.rmod{min-width:0}.rletter{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--panel2);border:1px solid var(--gold);color:var(--gold);font-weight:800;font-size:12px}
+.rdet{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}.rsub{background:var(--panel2);margin:8px 0 0}.tscroll{overflow-x:auto;max-width:100%}.tscroll table{min-width:0}
+.pbar{position:relative;height:10px;border-radius:99px;background:var(--panel2);margin:6px 0;overflow:hidden}.pbar i{position:absolute;top:0;bottom:0}.pbar b{position:absolute;top:-2px;width:3px;height:14px;background:#fff;border-radius:2px;transform:translateX(-1px)}
+.gauge{height:8px;border-radius:99px;background:var(--panel2);overflow:hidden;margin:4px 0}.gauge i{display:block;height:100%;background:var(--mut)}.gauge i.good{background:var(--buy)}.gauge i.warn{background:var(--warn)}.gauge i.bad{background:var(--sell)}
+.hrow{display:flex;align-items:center;gap:6px;font-size:11px;margin:2px 0}.hl{width:62px;color:var(--mut)}.hbar{flex:1;height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}.hbar i{display:block;height:100%;background:var(--mut)}.hbar i.good{background:var(--buy)}.hbar i.bad{background:var(--sell)}.hn{width:24px;text-align:right}
+.snap{max-height:220px;overflow:auto;font-size:11px;background:var(--panel2);padding:8px;border-radius:8px;white-space:pre-wrap;word-break:break-all}.rmod select{max-width:48%}

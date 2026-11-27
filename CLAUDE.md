@@ -30,3 +30,6 @@ Progetto: agente di analisi XAU/USD (Python/FastAPI/PostgreSQL/React). Specifich
 16. **Segreti solo in `.env`** (token Telegram, JWT, hash password, chiavi provider): mai nel codice, nei log, nelle risposte d'errore.
 17. **Niente dati inventati** nemmeno nell'interfaccia: valori mancanti si mostrano come «n/d»; disconnessione e blocchi sono sempre visibili.
 18. Prima di dichiarare «operativo» seguire `docs/RELEASE_REPORT.md` (sezione 4); non dichiarare verificato ciò che non è stato eseguito (feed reale, Docker, Telegram, VPS, iPhone).
+19. **Radar**: può solo penalizzare o bloccare, mai aggiungere punti per informazioni già contate dal punteggio; ogni controllo è spiegato e registrato (`decision.radar`, snapshot). Dato mancante = «n/d»/«in attesa di collegamento», senza effetto. Una modifica al Radar va coperta dal test live==backtest.
+20. **Walk-Forward Gate**: la strategia è «VALIDATA» solo se TUTTI i criteri sono soddisfatti; mai dichiararla validata per un buon backtest.
+21. Ogni schermata nuova va provata su telefono (390 px) senza overflow orizzontale: `e2e/*.e2e.js`.
