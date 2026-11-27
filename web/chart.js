@@ -17,8 +17,13 @@
     ['Entry', 'line', '#3b82f6'], ['Stop Loss', 'dash', '#ef4444'], ['Take Profit 1-3', 'dash', '#22c55e'],
   ];
   let cv, ctx, data = null, tf = 'M15', hdr = {}, legendEl, placed = [];
-  const layers = { fvg: true, ob: true, struct: true, liq: true, flow: true, ema: true, sr: true, trade: true, unconf: false, closed: false };
+  const layers = { sess: false, fvg: true, ob: true, struct: true, liq: true, flow: true, ema: true, sr: true, trade: true, unconf: false, closed: false };
   let until = null, timer = null;
+  let sess = null; // sessioni di mercato (indicatore LIVE CHRONO), calcolate dal backend sulle candele reali
+  const TFMS = { M1: 60e3, M5: 300e3, M15: 900e3, H1: 3600e3, H4: 14400e3 };
+  const SESS_RGB = { tokyo: '59,130,246', london: '212,175,55', newyork: '34,197,94' };
+  const OPEN_COL = { midnight: '#c084fc', daily: '#38bdf8', weekly: '#fb923c' };
+  const OPEN_NAME = { midnight: 'Midnight Open', daily: 'Apertura giornaliera', weekly: 'Apertura settimanale' };
   let bubbles = [];
   // etichetta solo se non si sovrappone a una già disegnata
   function label(txt, x, y, col, font) {
@@ -35,6 +40,90 @@
     return lo;
   }
   function rgba(rgb, a) { return 'rgba(' + rgb + ',' + a + ')'; }
+
+  /** Disegna sessioni, Killzone, overlap, aperture. Tutto da dati reali del backend: senza dati non disegna nulla. */
+  function drawSessions(cs, X, Y, ml, mt, pw, ph, cw, mn, mx) {
+    const tms = TFMS[tf]; if (!tms || !sess) return;
+    const t0 = Date.parse(cs[0].t);
+    const fx = iso => { const t = Date.parse(iso); if (t <= t0) return ml; const i = idxOf(iso, cs); const f = Math.max(0, Math.min(1, (t - Date.parse(cs[i].t)) / tms)); return ml + (i + f) * cw; };
+    const right = ml + pw, bottom = mt + ph, ROW = { tokyo: 0, london: 1, newyork: 2 };
+    ctx.save(); ctx.textBaseline = 'middle';
+    // overlap Londra/New York
+    for (const o of sess.overlaps || []) {
+      const x0 = fx(o.start), x1 = fx(o.end); if (x1 <= ml || x0 >= right || x1 - x0 < 2) continue;
+      ctx.fillStyle = 'rgba(255,255,255,.05)'; ctx.fillRect(x0, mt, x1 - x0, ph);
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([2, 3]); ctx.strokeRect(x0, bottom - 40, x1 - x0, 12); ctx.setLineDash([]);
+      if (x1 - x0 > 70) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = '9px system-ui'; ctx.fillText('OVERLAP LON/NY ' + Math.round(o.minutes / 60 * 10) / 10 + 'h', x0 + 3, bottom - 34); }
+    }
+    // sessioni: fascia, linee verticali, massimo/minimo/range. Le etichette hanno più varianti: si usa la più lunga che ENTRA nella fascia.
+    const SHORT = { tokyo: 'TOKYO', london: 'LONDRA', newyork: 'NEW YORK' };
+    const fit = (variants, maxW) => variants.find(v => ctx.measureText(v).width <= maxW) || null;
+    for (const s of sess.sessions || []) {
+      const x0 = fx(s.start), x1 = fx(s.end); if (x1 <= ml || x0 >= right || x1 - x0 < 1) continue;
+      const col = SESS_RGB[s.key] || '150,150,150', row = ROW[s.key] || 0;
+      const vx0 = Math.max(x0, ml), vx1 = Math.min(x1, right);
+      ctx.fillStyle = rgba(col, 0.07); ctx.fillRect(x0, mt, x1 - x0, ph);
+      ctx.strokeStyle = rgba(col, 0.55); ctx.lineWidth = 1; ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(x0, mt); ctx.lineTo(x0, bottom); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x1, mt); ctx.lineTo(x1, bottom); ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.font = '9px system-ui';
+      const tz0 = s.start_local.replace(/ [A-Z]+$/, ''), nm = SHORT[s.key] || s.name;
+      const head = fit([
+        nm + ' ' + s.weekday + ' ' + tz0 + '–' + s.end_local + (s.status === 'active' ? ' · IN CORSO' : '') + (s.range != null ? ' · range ' + s.range.toFixed(2) : ''),
+        nm + ' ' + s.weekday + ' ' + tz0 + '–' + s.end_local, nm + ' ' + s.weekday, nm, nm.slice(0, 3)], vx1 - vx0 - 6);
+      if (head) { const hx = vx0 + 3, hy = mt + 8 + row * 11, hw = ctx.measureText(head).width; ctx.fillStyle = 'rgba(10,10,11,.72)'; ctx.fillRect(hx - 2, hy - 6, hw + 4, 12); ctx.fillStyle = rgba(col, 0.95); ctx.fillText(head, hx, hy); placed.push([hx - 1, hy - 7, hx + hw + 1, hy + 7]); }
+      if (s.high != null && s.low != null) {
+        ctx.strokeStyle = rgba(col, 0.8); ctx.setLineDash([4, 3]);
+        for (const [v, lab] of [[s.high, 'H '], [s.low, 'L ']]) {
+          if (v < mn || v > mx) continue;
+          const y = Y(v); ctx.beginPath(); ctx.moveTo(vx0, y); ctx.lineTo(vx1, y); ctx.stroke();
+          if (vx1 - vx0 > 70) { ctx.fillStyle = rgba(col, 0.95); const t = lab + v.toFixed(2); ctx.fillText(t, vx1 - ctx.measureText(t).width - 3, y + (lab === 'H ' ? -6 : 7)); }
+        }
+        ctx.setLineDash([]);
+      }
+    }
+    // Killzone: striscia in basso; etichetta breve solo se entra
+    for (const k of sess.killzones || []) {
+      const x0 = fx(k.start), x1 = fx(k.end); if (x1 <= ml || x0 >= right || x1 - x0 < 2) continue;
+      const col = SESS_RGB[k.key] || '150,150,150', vx0 = Math.max(x0, ml), vx1 = Math.min(x1, right);
+      ctx.fillStyle = rgba(col, 0.28); ctx.fillRect(x0, bottom - 14, x1 - x0, 14);
+      ctx.strokeStyle = rgba(col, 0.9); ctx.strokeRect(x0, bottom - 14, x1 - x0, 14);
+      ctx.font = '9px system-ui'; const nm = SHORT[k.key] || '';
+      const t = fit(['KZ ' + nm + ' ' + k.start_local.replace(/ [A-Z]+$/, '') + '–' + k.end_local, 'KZ ' + nm, 'KZ'], vx1 - vx0 - 4);
+      if (t) { ctx.fillStyle = '#fff'; ctx.fillText(t, vx0 + 3, bottom - 7); }
+    }
+    // apertura dei mercati: sigla breve e orario locale (nomi completi nella tabella sotto il grafico)
+    const MKT = { tokyo: 'TSE', london: 'LSE', newyork: 'NYSE' };
+    for (const m of sess.market_opens || []) {
+      const x = fx(m.ts); if (x <= ml || x >= right) continue;
+      ctx.font = '9px system-ui'; ctx.fillStyle = rgba(SESS_RGB[m.key] || '200,200,200', 1);
+      ctx.fillText('▼', x - 3, bottom - 52);
+      label((MKT[m.key] || '') + ' ' + m.local.replace(/ [A-Z]+$/, ''), x + 5, bottom - 52, rgba(SESS_RGB[m.key] || '200,200,200', 1), '9px system-ui');
+    }
+    // aperture: midnight, giornaliera, settimanale (solo se il prezzo è nella scala del grafico); etichette senza collisioni
+    const ONAME = { midnight: 'Midnight Open', daily: 'Open giorn.', weekly: 'Open sett.' };
+    for (const kind of ['midnight', 'daily', 'weekly']) {
+      for (const o of (sess.opens && sess.opens[kind]) || []) {
+        if (o.price == null || o.price < mn || o.price > mx || fx(o.ts) >= right) continue;
+        const x0 = Math.max(ml, fx(o.ts)), y = Y(o.price);
+        ctx.strokeStyle = OPEN_COL[kind]; ctx.setLineDash([1, 3]); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(right, y); ctx.stroke(); ctx.setLineDash([]);
+        const t = ONAME[kind] + ' ' + o.price.toFixed(2) + (o.reached === true ? ' ✓' : '');
+        for (const dy of [-6, 7, -18, 19]) if (label(t, x0 + 3, y + dy, OPEN_COL[kind], '9px system-ui')) break;
+      }
+    }
+    ctx.restore();
+  }
+
+  async function loadSessions() {
+    if (!layers.sess || !data || !data.candles || !data.candles.length || !TFMS[tf]) { sess = null; return; }
+    const cs = data.candles, a = cs[0].t, b = new Date(Date.parse(cs[cs.length - 1].t) + TFMS[tf]).toISOString();
+    try {
+      const r = await fetch('/api/analysis/sessions?t_from=' + encodeURIComponent(a) + '&t_to=' + encodeURIComponent(b) + (until ? '&at=' + encodeURIComponent(until) : ''), { headers: hdr });
+      sess = r.ok ? await r.json() : null;
+    } catch (e) { sess = null; }
+    if (window.SessionPanel) window.SessionPanel.sync();
+  }
 
   function render() {
     if (!cv) return;
@@ -53,6 +142,7 @@
     const X = i => ml + (i + 0.5) * cw, Y = p => mt + (mx - p) / (mx - mn) * ph;
     ctx.save(); ctx.beginPath(); ctx.rect(ml, mt, pw, ph); ctx.clip();
     ctx.font = '10px system-ui'; ctx.textBaseline = 'middle';
+    if (layers.sess) drawSessions(cs, X, Y, ml, mt, pw, ph, cw, mn, mx);
 
     // ---- zone (FVG / OB) ----
     for (const z of data.zones) {
@@ -209,9 +299,14 @@
     t.style.left = left + 'px'; t.style.top = Math.max(4, py - t.offsetHeight - 10) + 'px';
   }
 
+  const LEGEND_SESS = [
+    ['Tokyo', 'box', '59,130,246'], ['Londra', 'box', '212,175,55'], ['New York', 'box', '34,197,94'],
+    ['Killzone (striscia in basso)', 'box', '150,150,150'], ['Overlap Londra/New York', 'dash', '#ffffff'],
+    ['H/L sessione', 'dash', '#d4af37'], ['Midnight Open', 'dot', OPEN_COL.midnight], ['Apertura giornaliera', 'dot', OPEN_COL.daily], ['Apertura settimanale', 'dot', OPEN_COL.weekly],
+  ];
   function buildLegend() {
     legendEl.replaceChildren();
-    for (const [label, kind, col] of LEGEND) {
+    for (const [label, kind, col] of (layers.sess ? [...LEGEND, ...LEGEND_SESS] : LEGEND)) {
       const s = document.createElement('span'); s.className = 'lg';
       const sw = document.createElement('i'); sw.className = 'sw ' + kind;
       const rgb = /^\d/.test(col);
@@ -231,13 +326,14 @@
       const r = await fetch('/api/analysis/smc/chart?timeframe=' + tf + '&limit=150' + (until ? '&until=' + encodeURIComponent(until) : ''), { headers: hdr });
       data = r.ok ? await r.json() : null;
     } catch (e) { data = null; }
+    if (layers.sess) await loadSessions();
     render();
     if (window.FlowPanel) window.FlowPanel.load(tf);
   }
 
   window.SMCChart = {
     init(canvas, legend, headers, opts) {
-      cv = canvas; ctx = cv.getContext('2d'); legendEl = legend; hdr = headers || {}; buildLegend(); until = (opts && opts.until) || null; if (opts && opts.tf) tf = opts.tf;
+      cv = canvas; ctx = cv.getContext('2d'); legendEl = legend; hdr = headers || {}; layers.sess = !!(opts && opts.sessions); buildLegend(); until = (opts && opts.until) || null; if (opts && opts.tf) tf = opts.tf;
       document.querySelectorAll('#tfbtn button').forEach(b => b.onclick = () => load(b.dataset.tf));
       document.querySelectorAll('#layers input').forEach(i => { i.checked = layers[i.dataset.l]; i.onchange = () => { layers[i.dataset.l] = i.checked; render(); }; });
       cv.addEventListener('mousemove', hit); cv.addEventListener('click', hit); cv.addEventListener('touchstart', hit, { passive: true });
@@ -247,5 +343,12 @@
       load(); if (!until) timer = setInterval(load, 30000);
     },
     load, current: () => tf, render,
+    /** Attiva/disattiva l'indicatore sessioni SUBITO (nessun ricaricamento): ridisegna e poi completa con i dati. */
+    setSessions(on) {
+      layers.sess = !!on; buildLegend(); render();
+      if (!on) { sess = null; return Promise.resolve(); }
+      return loadSessions().then(render);
+    },
+    sessionsOn: () => layers.sess, sessionsData: () => sess, supportsSessions: () => !!TFMS[tf],
   };
 })();
