@@ -313,3 +313,20 @@ class AccessLog(Base):
     event: Mapped[str] = mapped_column(String(24))
     path: Mapped[str] = mapped_column(String(120), default="")
     user_agent: Mapped[str] = mapped_column(String(200), default="")
+
+
+class SpreadStat(Base):
+    """Spread osservato (ask-bid) aggregato per minuto. Solo quotazioni bid/ask reali del provider."""
+
+    __tablename__ = "spread_stats"
+    __table_args__ = (PrimaryKeyConstraint("symbol", "minute"),)
+
+    symbol: Mapped[str] = mapped_column(String(16))
+    minute: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(32))
+    n: Mapped[int] = mapped_column(Integer)
+    avg: Mapped[Decimal] = mapped_column(PRICE)
+    min: Mapped[Decimal] = mapped_column(PRICE)
+    max: Mapped[Decimal] = mapped_column(PRICE)
+    last_bid: Mapped[Decimal] = mapped_column(PRICE)
+    last_ask: Mapped[Decimal] = mapped_column(PRICE)

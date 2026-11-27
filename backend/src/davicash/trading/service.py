@@ -145,7 +145,7 @@ class TradingService:
         hb = (
             await s.execute(select(SystemHeartbeat).where(SystemHeartbeat.component == "feed"))
         ).scalar_one_or_none()
-        data_ok, spread = False, None
+        data_ok, spread, spread_median = False, None, None
         if hb is not None:
             hbd: dict[str, Any] = dict(hb.detail)
             st: dict[str, Any] = hbd.get("status", {})
@@ -156,12 +156,21 @@ class TradingService:
                 alive and st.get("connection") == "connected" and st.get("freshness") == "fresh"
             )
             tick: dict[str, Any] = hbd.get("tick") or {}
-            if tick.get("bid") and tick.get("ask"):
+            sp: dict[str, Any] = hbd.get("spread") or {}
+            if sp.get("current"):
+                # spread osservato dal tracker (solo quotazioni bid/ask reali e fresche)
+                spread = float(sp["current"]["usd"])
+                if sp.get("state") != "learning" and sp.get("median"):
+                    spread_median = float(sp["median"]["usd"])
+            elif tick.get("bid") and tick.get("ask") and "spread" not in hbd:
                 spread = float(tick["ask"]) - float(tick["bid"])
         events = await load_events(s, now - timedelta(hours=3), now + timedelta(hours=3))
         bo = blackout(now, events, news_p)
         return GateInputs(
-            data_ok=data_ok, spread_observed=spread, news_blackout=bo.reason if bo.active else None
+            data_ok=data_ok,
+            spread_observed=spread,
+            spread_median=spread_median,
+            news_blackout=bo.reason if bo.active else None,
         )
 
     async def _load_bars(self, s: AsyncSession, tfs: set[str]) -> dict[str, list[FBar]]:

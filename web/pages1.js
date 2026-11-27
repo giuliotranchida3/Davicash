@@ -36,19 +36,22 @@
       const price = h('div', { class: 'big' }, '—'), chg = h('div', { class: 'mid' }, '—'), sub = h('div', { class: 'small mut' }, ''), ba = h('div', { class: 'row' }), upd = h('div', { class: 'small mut' });
       const dir = h('div', { class: 'mid' }, '—'), dirSub = h('div', { class: 'small mut' }), score = h('div', { class: 'big' }, '—'), scoreSub = h('div', {}), scoreWhy = h('div', {}), active = h('div', {});
       const status = h('div', { class: 'grid k' });
+      const spreadTile = DC.spreadTile();
       root.append(
         h('div', { class: 'grid c2' },
           h('div', { class: 'card' }, h('div', { class: 'mut small' }, 'XAU/USD'), price, chg, sub, ba, upd),
           h('div', { class: 'card' }, h('div', { class: 'mut small' }, 'Direzione generale del mercato'), dir, dirSub, h('div', { class: 'mut small', style: 'margin-top:10px' }, 'Punteggio di conferma'), score, scoreSub, scoreWhy)),
-        status, h('h2', {}, 'Segnale attivo'), active);
+        status, spreadTile.el, h('h2', {}, 'Segnale attivo'), active);
       const update = () => {
         const s = DC.summary; if (!s) return;
         const p = s.price, c = s.change;
         price.textContent = p.mid != null ? fmt.px(p.mid) : '—';
         chg.textContent = c ? fmt.pct(c.pct) + '  (' + (c.abs > 0 ? '+' : '') + fmt.n(c.abs) + ')' : 'variazione n/d'; chg.className = 'mid ' + (c ? (c.abs >= 0 ? 'buy' : 'sell') : 'mut');
         sub.textContent = c ? c.basis : 'nessuna candela M1 della sessione corrente';
-        ba.replaceChildren(h('span', {}, 'Bid ', h('b', {}, p.bid != null ? fmt.px(p.bid) : 'n/d')), h('span', {}, 'Ask ', h('b', {}, p.ask != null ? fmt.px(p.ask) : 'n/d')), h('span', {}, 'Spread ', h('b', {}, p.spread != null ? fmt.px(p.spread) : 'n/d')),
-          p.bid_ask_available ? null : h('span', { class: 'small warn' }, 'il provider (' + s.provider + ') non fornisce bid/ask'));
+        const sp = s.feed ? s.feed.spread : null; // spread dal tracker: se il feed non è affidabile NON si mostra il vecchio valore
+        const spNow = sp && sp.current ? sp.current.usd : null;
+        ba.replaceChildren(...[h('span', {}, 'Bid ', h('b', {}, p.bid != null ? fmt.px(p.bid) : 'n/d')), h('span', {}, 'Ask ', h('b', {}, p.ask != null ? fmt.px(p.ask) : 'n/d')), h('span', {}, 'Spread ', h('b', {}, spNow != null ? fmt.px(spNow) : 'n/d')),
+          p.bid_ask_available ? null : h('span', { class: 'small warn' }, 'il provider (' + s.provider + ') non fornisce bid/ask')].filter(Boolean));
         upd.textContent = 'Ultimo aggiornamento: ' + (p.last_update ? fmt.t(p.last_update) + ' (' + fmt.ago(p.last_update) + ')' : '—') + (p.kind === 'last_candle_close' ? ' · prezzo = chiusura ultima candela M1' : p.kind === 'bid_ask' ? ' · bid/ask del provider' : '');
         const d = DIR[s.direction.direction] || DIR.unknown; dir.textContent = d[0]; dir.className = 'mid ' + d[1];
         dirSub.textContent = s.direction.timeframes_used + ' timeframe valutati · punti ' + s.direction.score;
@@ -58,6 +61,7 @@
           scoreSub.replaceChildren(h('div', { class: 'row' }, e.direction ? DC.dirBadge(e.direction) : null, h('span', { class: 'badge gold' }, LEVEL[e.level] || e.level), h('span', { class: 'small mut' }, tf + ' · ' + fmt.ago(e.evaluated_at))), h('div', { style: 'margin-top:6px;font-weight:600' }, e.text));
           scoreWhy.replaceChildren(h('ul', { class: 'why' }, [...(e.blocks || []), ...(e.reasons || [])].map(x => h('li', { class: 'sell' }, x))), h('details', {}, h('summary', {}, 'Dettaglio conferme (punti)'), h('table', {}, h('tbody', {}, Object.entries(e.confs || {}).map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v.label), h('td', { class: 'right' }, fmt.n(v.points, 1) + '/' + v.max))))), h('div', { class: 'small mut' }, 'Punteggio BUY ' + fmt.n((e.scores || {}).BUY, 0) + ' · SELL ' + fmt.n((e.scores || {}).SELL, 0))));
         } else { score.textContent = '—'; score.className = 'big mut'; scoreSub.textContent = 'Nessuna valutazione ancora disponibile (engine in attesa di dati sufficienti).'; scoreWhy.replaceChildren(); }
+        spreadTile.update(s.feed ? s.feed.spread : null);
         const st = s.feed && s.feed.status ? s.feed.status : {};
         status.replaceChildren(
           h('div', { class: 'card' }, h('div', { class: 'mut small' }, 'Mercato'), h('div', { class: 'mid ' + (s.market_open ? 'buy' : 'warn') }, s.market_open ? 'Aperto' : 'Chiuso')),

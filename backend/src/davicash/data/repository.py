@@ -202,3 +202,50 @@ async def load_range(
         .order_by(Candle.ts_open)
     )
     return list((await session.execute(q)).scalars().all())
+
+
+async def save_spread_minutes(
+    session: AsyncSession, symbol: str, source: str, rows: list[Any]
+) -> None:
+    """Salva (upsert) gli aggregati al minuto dello spread osservato."""
+    from davicash.models.base import SpreadStat
+
+    for r in rows:
+        stmt = insert(SpreadStat).values(
+            symbol=symbol,
+            minute=r.minute,
+            source=source,
+            n=r.n,
+            avg=r.avg,
+            min=r.min,
+            max=r.max,
+            last_bid=r.last_bid,
+            last_ask=r.last_ask,
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["symbol", "minute"],
+            set_={
+                "n": stmt.excluded.n,
+                "avg": stmt.excluded.avg,
+                "min": stmt.excluded.min,
+                "max": stmt.excluded.max,
+                "last_bid": stmt.excluded.last_bid,
+                "last_ask": stmt.excluded.last_ask,
+                "source": source,
+            },
+        )
+        await session.execute(stmt)
+
+
+async def get_spread_minutes(session: AsyncSession, symbol: str, since: datetime) -> list[Any]:
+    from davicash.models.base import SpreadStat
+
+    return list(
+        (
+            await session.execute(
+                select(SpreadStat)
+                .where(SpreadStat.symbol == symbol, SpreadStat.minute >= since)
+                .order_by(SpreadStat.minute)
+            )
+        ).scalars()
+    )

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from davicash.trading.context import MarketContext, TFState
@@ -325,7 +325,7 @@ def decide(
 ) -> Decision:
     S = ctx.states.get(tf)
     if S is None or S.status != "ok" or i < p.min_bars or S.atr[i] is None or S.ema[i] is None:
-        ts = S.bars[i].ts if S and 0 <= i < len(S.bars) else datetime.min
+        ts = S.bars[i].ts if S and 0 <= i < len(S.bars) else datetime.min.replace(tzinfo=UTC)
         return Decision(
             "no_trade", tf, ts, NO_TRADE_TEXT, reasons=["dati insufficienti per l'analisi"]
         )

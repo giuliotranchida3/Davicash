@@ -46,7 +46,7 @@ async def clean():
         await s.commit()
 
 
-async def configure(mode="paper", feed_ok=True):
+async def configure(mode="paper", feed_ok=True, spread=None):
     async with get_sessionmaker()() as s:
         await appconfig.save(
             s,
@@ -70,6 +70,7 @@ async def configure(mode="paper", feed_ok=True):
                 {
                     "poll_interval_s": 120,
                     "status": {"connection": "connected", "freshness": "fresh"},
+                    **({"spread": spread} if spread is not None else {}),
                 },
             )
         await s.commit()
@@ -297,3 +298,55 @@ async def test_still_valid_only_for_pending_unexpired_signals():
         and await svc.still_valid(None, "x") is False
     )
     await clean()
+
+
+def _spread_snapshot(state, current, median):
+    def v(x):
+        return {"usd": x, "points": x * 100, "pips": x * 10}
+
+    return {"state": state, "current": v(current), "median": v(median), "source": "test"}
+
+
+async def test_critical_spread_from_feed_blocks_signal_and_is_explained():
+    await clean()
+    await configure(spread=_spread_snapshot("critical", 1.0, 0.3))
+    t0 = FIRST.created_ts
+    await ingest_until(t0)
+    out = await TradingService(get_sessionmaker(), SYM).evaluate(t0)
+    assert out[0]["kind"] != "signal", out[0]
+    async with get_sessionmaker()() as s:
+        assert (await s.execute(select(Signal))).scalars().first() is None
+    assert "spread anomalo" in str(out[0]).lower()
+
+
+async def test_normal_spread_does_not_block_signal():
+    await clean()
+    await configure(spread=_spread_snapshot("normal", 0.3, 0.3))
+    t0 = FIRST.created_ts
+    await ingest_until(t0)
+    out = await TradingService(get_sessionmaker(), SYM).evaluate(t0)
+    assert out[0]["kind"] == "signal", out[0]
+
+
+async def test_spread_unavailable_provider_without_bid_ask_keeps_assumed_spread_warning():
+    await clean()
+    snap = {"state": "unavailable", "current": None, "reason": "il provider non fornisce bid/ask"}
+    await configure(spread=snap)
+    t0 = FIRST.created_ts
+    await ingest_until(t0)
+    out = await TradingService(get_sessionmaker(), SYM).evaluate(t0)
+    assert out[0]["kind"] == "signal", out[0]
+    async with get_sessionmaker()() as s:
+        sig = (await s.execute(select(Signal))).scalar_one()
+    assert sig.plan["spread_source"] == "assumed"  # mai presentato come spread reale
+
+
+async def test_observed_spread_is_recorded_as_observed_in_the_plan():
+    await clean()
+    await configure(spread=_spread_snapshot("normal", 0.3, 0.3))
+    t0 = FIRST.created_ts
+    await ingest_until(t0)
+    await TradingService(get_sessionmaker(), SYM).evaluate(t0)
+    async with get_sessionmaker()() as s:
+        sig = (await s.execute(select(Signal))).scalar_one()
+    assert sig.plan["spread_source"] == "observed" and sig.plan["spread"] == pytest.approx(0.3)

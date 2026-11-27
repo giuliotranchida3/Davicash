@@ -43,3 +43,5 @@ ul.why{margin:6px 0 0;padding-left:18px;font-size:13px;color:#d7dae0}ul.why li{m
 .st-available{color:var(--buy)}.st-estimated{color:var(--warn)}.st-unavailable{color:var(--sell)}
 .empty{color:var(--mut);padding:16px;text-align:center;font-size:14px}
 details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:6px}
+
+.spark{width:100%;height:32px;display:block}.spark-empty{padding:6px 0}.sparkbox{margin:8px 0 4px}.spread-tile .lv{padding:2px 0}
