@@ -42,6 +42,7 @@ NOTIFY_CATEGORIES = [
     "volatility",
     "news",
     "connection",
+    "circuit_breaker",
 ]
 MODES = ("analysis", "paper", "live")
 DEFAULTS: dict[str, Any] = {

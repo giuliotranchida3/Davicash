@@ -18,7 +18,7 @@ def run(pl, bars, sim=SIM, expire=EXP, rp=RP):
 
 
 def test_full_winner_hand_computed_pnl():
-    # BUY limit 100, SL 98, TP 102/104/106, 0.1 lotti: legs 0.04/0.03/0.03 -> 8 + 12 + 18 = 38
+    # BUY limit 100, SL 98, TP 102/104/106, 0.1 lotti: legs 0.04/0.04/0.02 (40/40/20) -> 8 + 16 + 12 = 36
     r = run(
         plan(),
         [
@@ -32,8 +32,8 @@ def test_full_winner_hand_computed_pnl():
     assert [e.type for e in r.events] == ["created", "entry", "tp1", "tp2", "tp3"]
     assert (
         r.entry_price == pytest.approx(100.0)
-        and r.pnl == pytest.approx(38.0)
-        and r.r == pytest.approx(38 / 50)
+        and r.pnl == pytest.approx(36.0)
+        and r.r == pytest.approx(36 / 50)
     )
 
 
@@ -105,7 +105,7 @@ def test_sell_is_mirror_with_ask_side():
     r = run(
         p, [(99.5, 100.1, 99.4, 99.8), (99, 99, 97.6, 98), (98, 98, 95.6, 96), (96, 96, 93.6, 94)]
     )
-    assert r.status == "closed_tp3" and r.pnl == pytest.approx(38.0)
+    assert r.status == "closed_tp3" and r.pnl == pytest.approx(36.0)
     sl = run(p, [(99.5, 100.1, 99.4, 99.8), (100, 102.4, 99.8, 102)])
     assert sl.status == "closed_sl" and sl.pnl == pytest.approx(
         -(102.1 - 100.0) * 10
@@ -152,4 +152,91 @@ def test_unfinished_trade_reports_state_without_final():
         and not r.final
         and r.lots_open == pytest.approx(0.06)
         and r.pnl == pytest.approx(8.0)
+    )
+
+
+# ---------------- MAE / MFE ----------------
+def test_mfe_mae_are_tracked_while_open_and_stop_bar_favorable_is_not_counted():
+    # BUY limit 100, SL 98. spread 0.2 -> bid = prezzo - 0.1
+    bars = [
+        (
+            100.5,
+            100.6,
+            99.9,
+            100.2,
+        ),  # ingresso: MAE = 100 - 99.8 = 0.2; MFE (solo fino alla chiusura) = 100.2-0.1-100 = 0.1
+        (101, 101.8, 100.4, 101.5),  # MFE = bid_h 101.7 - 100 = 1.7
+        (101, 101.2, 99.0, 99.5),  # MAE = 100 - 98.9 = 1.1
+        (
+            99,
+            101.9,
+            97.5,
+            97.8,
+        ),  # stop toccato: MAE fino a 97.4 -> 2.6; il massimo di questa barra (101.9) NON conta (stop per primo)
+    ]
+    r = run(plan(), bars)
+    assert r.status == "closed_sl" and r.risk_dist == pytest.approx(2.0)
+    assert r.mfe == pytest.approx(1.7) and r.mae == pytest.approx(2.6)
+
+
+def test_mfe_mae_for_sell_are_mirrored_and_absent_when_not_filled():
+    p = plan("bear", entry=100.0, sl=102.0, tps=(98.0, 96.0, 94.0))
+    r = run(p, [(99.5, 100.1, 99.4, 99.8), (99.0, 99.2, 97.8, 98.5)])  # ask = prezzo + 0.1
+    # barra 1 (ingresso a 100.0: bid_h 100.0 tocca): MAE = ask_h 100.2 - 100 = 0.2; MFE a chiusura = 100 - (99.8+0.1) = 0.1
+    # barra 2: MFE = 100 - ask_l (97.9) = 2.1 ; il TP1 (98) è toccato
+    assert r.filled and r.mae == pytest.approx(0.2) and r.mfe == pytest.approx(2.1)
+    nf = run(plan(), [(101.5, 101.8, 101.2, 101.5)] * 3)
+    assert (
+        not nf.filled and nf.mfe is None and nf.mae is None
+    )  # nessuna operazione, nessuna escursione
+
+
+# ---------------- break-even netto e divisione dei lotti ----------------
+COMM = SimParams(spread=0.2, commission_per_lot=5.0)
+FILL_TP1_BACK = [
+    (100.5, 100.6, 99.9, 100.2),  # ingresso a 100
+    (101, 102.3, 101, 102),  # TP1 (102): il resto passa a pareggio
+    (101.5, 101.6, 99.5, 100),  # torna a pareggio
+]
+
+
+def test_net_break_even_covers_commissions_so_the_remainder_is_really_flat():
+    r = run(plan(), FILL_TP1_BACK, sim=COMM)
+    # offset = 2 x commissione per lotto / (oz per lotto) = 10/100 = 0.10: stop a 100.10, uscita 100.10 - slip 0.10 = 100.00
+    assert r.mgmt["be_price"] == pytest.approx(100.1) and r.mgmt["be_offset"] == pytest.approx(0.1)
+    assert "commissioni impostate" in r.mgmt["be_basis"]
+    # TP1: +8 ; resto (0.06 lotti) esce a 100.00 = 0 ; commissioni: 0.5 (ingresso) + 0.2 (TP1) + 0.3 (uscita) = 1.0
+    assert r.status == "closed_be" and r.pnl == pytest.approx(8.0 - 1.0)
+
+
+def test_simple_break_even_when_net_option_off_or_no_commission_configured():
+    off = run(plan(), FILL_TP1_BACK, sim=COMM, rp=RiskParams(breakeven_net=False))
+    assert off.mgmt["be_price"] == pytest.approx(100.0) and off.mgmt["be_offset"] == 0.0
+    assert off.pnl == pytest.approx(
+        8.0 - 0.6 - 1.0
+    )  # il resto esce 0.10 sotto l'ingresso (slippage) e paga le commissioni
+    none = run(plan(), FILL_TP1_BACK)
+    assert (
+        none.mgmt["be_offset"] == 0.0 and none.mgmt["be_basis"] == "nessuna commissione configurata"
+    )
+
+
+def test_net_be_gains_what_simple_be_loses():
+    net = run(plan(), FILL_TP1_BACK, sim=COMM)
+    simple = run(plan(), FILL_TP1_BACK, sim=COMM, rp=RiskParams(breakeven_net=False))
+    assert net.pnl - simple.pnl == pytest.approx(0.6)  # 0.06 lotti x 100 oz x 0.10
+
+
+def test_tp_split_default_is_40_40_20_and_configurable():
+    assert RiskParams().tp_split == (0.4, 0.4, 0.2)
+    bars = [
+        (100.5, 100.6, 99.9, 100.2),
+        (101, 102.3, 101, 102),
+        (102, 104.3, 101.5, 104),
+        (104, 106.3, 103, 106),
+    ]
+    r = run(plan(), bars, rp=RiskParams(tp_split=(0.5, 0.3, 0.2)))
+    assert r.pnl == pytest.approx(0.05 * 200 + 0.03 * 400 + 0.02 * 600)  # 10 + 12 + 12
+    assert [e.lots for e in r.events if e.type.startswith("tp")] == pytest.approx(
+        [0.05, 0.03, 0.02]
     )

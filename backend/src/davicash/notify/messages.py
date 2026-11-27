@@ -111,6 +111,16 @@ def news_text(
     return t + ("\nNuovi segnali sospesi durante la finestra." if blackout else "")
 
 
+def breaker_text(day: str, loss: float, limit: float, pct: float) -> str:
+    return (
+        "DAVICASH – CIRCUIT BREAKER ATTIVATO\n\n"
+        f"Perdita realizzata nella giornata di trading {day}: {loss:.2f} (limite {limit:.2f}, {pct:.0f}% usato).\n"
+        "Nuovi segnali e nuove aperture BLOCCATI fino alla prossima giornata di trading. "
+        "Le posizioni già aperte non vengono chiuse indiscriminatamente: seguono i loro stop e target.\n"
+        "Modalità: PAPER (simulazione, nessun ordine reale)"
+    )
+
+
 def connection_text(problem: bool, detail: str) -> str:
     return (
         (

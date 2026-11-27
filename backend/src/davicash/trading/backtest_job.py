@@ -180,3 +180,69 @@ async def create_run(
     session.add(r)
     await session.flush()
     return int(r.id)
+
+
+async def run_wf_job(
+    sm: async_sessionmaker[AsyncSession],
+    symbol: str,
+    run_id: int,
+    tf: str,
+    start: datetime,
+    end: datetime,
+    k: int,
+    oos_fraction: float,
+    strat: StrategyParams,
+    risk: RiskParams,
+    inst: InstrumentSpec,
+    sim: SimParams,
+    news_p: NewsParams,
+) -> None:
+    """Walk-Forward Gate in background. Il risultato (criteri, verdetto, finestre) è salvato nel report della corsa."""
+    from davicash.trading.walkforward import run_walk_forward
+
+    try:
+        async with sm() as s:
+            radar = await appconfig.load(s, "radar")
+            bars, cov = await load_inputs(s, symbol, tf, start, end, strat, radar)
+            events = await load_events(s, start - timedelta(hours=3), end + timedelta(hours=3))
+            decay = await appconfig.load(s, "decay")
+        gate = await asyncio.to_thread(
+            run_walk_forward,
+            bars,
+            tf,
+            start,
+            end,
+            k,
+            oos_fraction,
+            strat,
+            risk,
+            inst,
+            sim,
+            events,
+            news_p,
+            decay,
+            radar,
+        )
+        gate["coverage"] = cov
+        async with sm() as s:
+            await s.execute(
+                update(BacktestRun)
+                .where(BacktestRun.id == run_id)
+                .values(
+                    status="done",
+                    report=gate,
+                    coverage=cov,
+                    params={"kind": "walkforward", "folds": k, "oos_fraction": oos_fraction},
+                    assumptions=[
+                        "parametri fissi: il test misura la stabilità fuori campione, non ottimizza",
+                        "nessun lookahead: stesso motore del live (decide/simulate)",
+                        "risultati NON garantiscono performance future",
+                    ],
+                )
+            )
+            await s.commit()
+    except BacktestDataError as exc:
+        await _fail(sm, run_id, str(exc))
+    except Exception as exc:
+        log.exception("walkforward_failed")
+        await _fail(sm, run_id, f"errore interno: {type(exc).__name__}")

@@ -8,6 +8,7 @@ nel periodo corrente (la liquidità è stata presa): ha ancora valore informativ
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -17,6 +18,12 @@ from davicash.analysis.spread import trading_day
 NY = ZoneInfo("America/New_York")
 
 
+@lru_cache(maxsize=500_000)
+def _trading_day(ts: datetime) -> str:
+    return trading_day(ts)
+
+
+@lru_cache(maxsize=500_000)
 def trading_week(ts: datetime) -> str:
     """Settimana di trading: la domenica 17:00 NY appartiene già alla settimana che inizia."""
     d = (ts.astimezone(NY) + timedelta(hours=7)).date()
@@ -57,8 +64,8 @@ def htf_levels(
     if not bars:
         out["reason"] = "nessuna candela disponibile"
         return out
-    days, weeks = _hl(bars, trading_day), _hl(bars, trading_week)
-    cur_d, cur_w = trading_day(bars[-1].ts), trading_week(bars[-1].ts)
+    days, weeks = _hl(bars, _trading_day), _hl(bars, trading_week)
+    cur_d, cur_w = _trading_day(bars[-1].ts), trading_week(bars[-1].ts)
     prev_d = max((k for k in days if k < cur_d), default=None)
     prev_w = max((k for k in weeks if k < cur_w), default=None)
     levels: list[dict[str, Any]] = []
@@ -67,10 +74,10 @@ def htf_levels(
         key: str, name: str, value: float, period: str, kind: str, above: bool, keyf: Any
     ) -> None:
         # consumato: nel periodo corrente il prezzo ha già superato il livello (liquidità presa)
-        cur = days[cur_d] if keyf is trading_day else weeks[cur_w]
+        cur = days[cur_d] if keyf is _trading_day else weeks[cur_w]
         hit = cur[0] > value if above else cur[1] < value
         when = (
-            _first_beyond(bars, cur_d if keyf is trading_day else cur_w, keyf, value, above)
+            _first_beyond(bars, cur_d if keyf is _trading_day else cur_w, keyf, value, above)
             if hit
             else None
         )
@@ -92,8 +99,8 @@ def htf_levels(
         )
 
     if prev_d:
-        add("PDH", "Previous Day High", days[prev_d][0], prev_d, "high", True, trading_day)
-        add("PDL", "Previous Day Low", days[prev_d][1], prev_d, "low", False, trading_day)
+        add("PDH", "Previous Day High", days[prev_d][0], prev_d, "high", True, _trading_day)
+        add("PDL", "Previous Day Low", days[prev_d][1], prev_d, "low", False, _trading_day)
     if prev_w:
         add("PWH", "Previous Week High", weeks[prev_w][0], prev_w, "high", True, trading_week)
         add("PWL", "Previous Week Low", weeks[prev_w][1], prev_w, "low", False, trading_week)

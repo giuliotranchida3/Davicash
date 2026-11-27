@@ -17,17 +17,19 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from davicash.analysis.flow.types import FBar
+from davicash.analysis.spread import trading_day
 from davicash.core import appconfig
 from davicash.data import repository as repo
 from davicash.data.pubsub import notify as pg_notify
 from davicash.data.timeframes import TF_MINUTES, session_origin
-from davicash.models import Candle, Setting, Signal, SignalEvent, SystemHeartbeat
+from davicash.models import Candle, Setting, Signal, SignalEvent, SystemEvent, SystemHeartbeat
 from davicash.news.engine import NewsParams, blackout
 from davicash.news.service import load_events
 from davicash.notify import messages as msg
 from davicash.notify.telegram import enqueue
 from davicash.radar.adjust import RadarCtx
-from davicash.radar.service import load_slippage, save_snapshot, snapshot_payload
+from davicash.radar.service import load_macro, load_slippage, save_snapshot, snapshot_payload
+from davicash.radar.trading import breaker_state
 from davicash.radar.view import build_view, radar_tfs
 from davicash.trading.context import build_context
 from davicash.trading.paper import SimEvent, TradeResult, simulate
@@ -214,7 +216,12 @@ class TradingService:
                 acct = await self.account_state(s, now)
                 gates = await self.gate_inputs(s, now, news_p)
                 view = build_view(
-                    ctx, S.close_ts[i], radar_p, strat.min_bars, slippage=await load_slippage(s)
+                    ctx,
+                    S.close_ts[i],
+                    radar_p,
+                    strat.min_bars,
+                    macro=await load_macro(s, self.symbol, radar_p),
+                    slippage=await load_slippage(s),
                 )
                 dec = decide(ctx, tf, i, strat, risk, inst, acct, gates, RadarCtx(view, radar_p))
                 await self._put_setting(s, "radar:view", {**view, "evaluated_at": now.isoformat()})
@@ -341,10 +348,75 @@ class TradingService:
             stmt.on_conflict_do_update(index_elements=["key"], set_={"value": stmt.excluded.value})
         )
 
+    # ---------- circuit breaker ----------
+    async def check_breaker(self, now: datetime) -> dict[str, Any]:
+        """Limite di perdita giornaliero: se raggiunto registra l'evento (una volta al giorno), avvisa e annulla gli
+        ordini NON ancora eseguiti. Le posizioni già aperte non vengono toccate."""
+        async with self.sm() as s:
+            risk: RiskParams = await appconfig.load(s, "risk")
+            acct = await self.account_state(s, now)
+            st = breaker_state(acct.realized_pnl_today, risk)
+            if st["state"] == "tripped":
+                day = trading_day(now)
+                new = (
+                    await s.execute(
+                        insert(SystemEvent)
+                        .values(
+                            ts=now,
+                            kind="circuit_breaker",
+                            key=f"cb:{day}",
+                            detail={**st, "day": day},
+                        )
+                        .on_conflict_do_nothing(index_elements=["key"])
+                        .returning(SystemEvent.id)
+                    )
+                ).scalar_one_or_none()
+                if new is not None:
+                    await enqueue(
+                        s,
+                        f"cb:{day}",
+                        "circuit_breaker",
+                        msg.breaker_text(day, st["loss"], st["limit"], st["pct_used"]),
+                    )
+                for x in (
+                    (
+                        await s.execute(
+                            select(Signal).where(
+                                Signal.status == "pending", Signal.filled.is_(False)
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                ):
+                    why = "CIRCUIT BREAKER ATTIVATO: nuove aperture bloccate"
+                    x.status, x.closed_ts, x.updated_at = "cancelled", now, now
+                    x.result = {
+                        **dict(x.result or {}),
+                        "decay": {"reason_code": "circuit_breaker", "reason": why},
+                    }
+                    await s.execute(
+                        insert(SignalEvent)
+                        .values(
+                            signal_id=x.id, ts=now, type="cancelled", price=None, lots=0, note=why
+                        )
+                        .on_conflict_do_nothing(index_elements=["signal_id", "ts", "type"])
+                    )
+                    await enqueue(
+                        s,
+                        f"sig:{x.id}:cancelled",
+                        "cancelled",
+                        msg.event_text(signal_dict(x), "cancelled", None, None, why),
+                        x.id,
+                    )
+            await s.commit()
+        return st
+
     # ---------- ciclo di vita ----------
     async def update_lifecycle(self, now: datetime) -> int:
         """Ricalcola l'esito dei segnali attivi con la STESSA simulazione del backtest sulle M1 reali; registra gli eventi nuovi."""
         changed = 0
+        await self.check_breaker(now)
         async with self.sm() as s:
             ids = [
                 r
@@ -445,6 +517,10 @@ class TradingService:
             "notes": res.notes,
             "lots_open": res.lots_open,
             "decay": res.decay,
+            "mfe": res.mfe,
+            "mae": res.mae,
+            "risk_dist": res.risk_dist,
+            "mgmt": res.mgmt,
         }
         x.updated_at = now
         row = signal_dict(x)

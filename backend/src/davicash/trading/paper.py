@@ -69,6 +69,12 @@ class TradeResult:
     notes: list[str] = field(default_factory=list)
     # Time-Decay (solo segnali non ancora eseguiti): candele trascorse/rimanenti e motivo dell'eventuale chiusura
     decay: dict[str, Any] = field(default_factory=dict)
+    # escursioni dell'operazione (prezzi): massima favorevole/sfavorevole mentre era aperta, e rischio iniziale per unità
+    mfe: float | None = None
+    mae: float | None = None
+    risk_dist: float = 0.0
+    # gestione: break-even (prezzo e quota dei costi coperti) quando scatta dopo TP1
+    mgmt: dict[str, Any] = field(default_factory=dict)
 
     @property
     def final(self) -> bool:
@@ -130,6 +136,8 @@ def simulate(
     sl = plan.sl
     tps = list(plan.tps)
     seen_candles: set[int] = set()
+    mfe = mae = 0.0
+    res.risk_dist = abs(plan.entry - plan.sl)
     split = list(rp.tp_split)
     lots_left = plan.lots
     entry_px: float | None = None
@@ -231,6 +239,15 @@ def simulate(
                 break
         # ----- gestione posizione aperta (stessa barra dell'ingresso inclusa: ipotesi prudente) -----
         stop_hit = (bid_l <= sl) if bull else (ask_h >= sl)
+        # escursioni: adverse sempre (prudente); favorevole solo se lo stop non è toccato nella barra (ordine intrabar
+        # ignoto: si assume lo stop per primo) e, nella barra dell'ingresso, solo fino alla chiusura
+        assert entry_px is not None
+        mae = max(mae, (entry_px - bid_l) if bull else (ask_h - entry_px))
+        if not stop_hit:
+            if b.ts == res.entry_ts:
+                mfe = max(mfe, (b.c - half - entry_px) if bull else (entry_px - (b.c + half)))
+            else:
+                mfe = max(mfe, (bid_h - entry_px) if bull else (entry_px - ask_l))
         tp_hit = next_tp < 3 and ((bid_h >= tps[next_tp]) if bull else (ask_l <= tps[next_tp]))
         if stop_hit:
             if tp_hit:
@@ -253,7 +270,22 @@ def simulate(
             next_tp += 1
             res.status = f"tp{next_tp}" if next_tp < 3 else "closed_tp3"
             if next_tp == 1 and rp.breakeven_after_tp1 and entry_px is not None:
-                sl, at_be = entry_px, True
+                # pareggio NETTO: il prezzo di uscita copre le commissioni (entrata e uscita) dei lotti rimasti.
+                # Lo spread è già nel prezzo di ingresso (acquisto all'ask, uscita al bid). Swap non incluso.
+                off = (
+                    2 * sim.commission_per_lot / units_per_lot
+                    if rp.breakeven_net and units_per_lot > 0
+                    else 0.0
+                )
+                sl, at_be = entry_px + sgn * off, True
+                res.mgmt.update(
+                    be_set_ts=b.ts.isoformat(),
+                    be_price=round(sl, 5),
+                    be_offset=round(off, 5),
+                    be_basis="commissioni impostate (non ricavate dal broker)"
+                    if off
+                    else "nessuna commissione configurata",
+                )
                 if (bid_l <= sl) if bull else (ask_h >= sl):  # tocca anche il pareggio: assunto
                     res.ambiguous_bars += 1
                     res.notes.append("TP1 e pareggio nella stessa barra: assunta uscita a pareggio")
@@ -267,6 +299,8 @@ def simulate(
         if done:
             break
     res.lots_open = max(0.0, lots_left)
+    if res.filled:
+        res.mfe, res.mae = mfe, mae
     res.costs = {"commission": commission, "swap": swap}
     res.pnl = gross - commission + swap
     if res.filled:

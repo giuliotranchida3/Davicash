@@ -13,6 +13,7 @@ from davicash.api.flow import router as flow_router
 from davicash.api.learning import router as learning_router
 from davicash.api.market import listen_forever, ws_router
 from davicash.api.market import router as market_router
+from davicash.api.radar import router as radar_router
 from davicash.api.security import router as security_router
 from davicash.api.system import router as system_router
 from davicash.api.trading import router as trading_router
@@ -38,6 +39,7 @@ app.include_router(market_router)
 app.include_router(analysis_router)
 app.include_router(flow_router)
 app.include_router(trading_router)
+app.include_router(radar_router)
 app.include_router(learning_router)
 app.include_router(system_router)
 app.include_router(ws_router)

@@ -384,7 +384,7 @@ async def test_settings_endpoints_validate_and_never_enable_live():
             and "oanda_units" in s["meta"]["instrument_presets"]
         )
         assert (
-            len(s["meta"]["notify_categories"]) == 13
+            len(s["meta"]["notify_categories"]) == 14
             and s["strategy"]["weights"]["structure"] == 15
         )
         assert (

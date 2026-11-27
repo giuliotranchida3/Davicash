@@ -105,8 +105,13 @@ class RiskParams:
     min_space_r: float = 1.2  # spazio minimo verso il primo ostacolo (multipli di R)
     tp_min_r: tuple[float, float, float] = (1.0, 1.8, 2.8)
     target_buffer_atr: float = 0.10  # TP posti poco PRIMA del livello
-    tp_split: tuple[float, float, float] = (0.4, 0.3, 0.3)
+    tp_split: tuple[float, float, float] = (
+        0.4,
+        0.4,
+        0.2,
+    )  # quote dei lotti a TP1/TP2/TP3 (somma 1)
     breakeven_after_tp1: bool = True
+    breakeven_net: bool = True  # il pareggio dopo TP1 copre le commissioni (pareggio NETTO); senza commissioni = pareggio semplice
     cluster_atr: float = 0.2  # target entro 0.2 ATR vengono fusi
 
     def to_dict(self) -> dict[str, Any]:

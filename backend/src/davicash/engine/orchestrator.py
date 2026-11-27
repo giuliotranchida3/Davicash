@@ -14,7 +14,9 @@ from davicash.core import appconfig
 from davicash.core.config import Settings
 from davicash.core.db import get_sessionmaker
 from davicash.data import repository as repo
+from davicash.data.macro import refresh as macro_refresh
 from davicash.data.market_hours import is_market_open
+from davicash.data.twelvedata import TwelveDataProvider
 from davicash.models import Candle
 from davicash.news.service import FaireEconomyProvider, compute_reactions, refresh
 from davicash.notify.scanner import connection_check, scan
@@ -109,6 +111,41 @@ async def monitor_loop(s: Settings) -> None:
         await asyncio.sleep(60)
 
 
+async def macro_loop(s: Settings) -> None:
+    """DXY/US10Y per il Radar. Non configurato = stato dichiarato, nessun dato finto."""
+    sm = get_sessionmaker()
+    if s.macro_provider == "none" or not s.twelvedata_api_key:
+        async with sm() as session:
+            await repo.set_heartbeat(
+                session,
+                "macro",
+                "not_configured",
+                {
+                    "provider": s.macro_provider,
+                    "reason": "MACRO_PROVIDER=none o chiave mancante: DXY/US10Y in attesa di collegamento",
+                },
+            )
+            await session.commit()
+        log.warning(
+            "macro_not_configured", hint="imposta MACRO_PROVIDER=twelvedata e TWELVEDATA_API_KEY"
+        )
+        return
+    provs: dict[str, TwelveDataProvider] = {
+        sym: TwelveDataProvider(s.twelvedata_api_key, sym)
+        for sym in (s.macro_dxy_symbol, s.macro_us10y_symbol)
+    }
+    try:
+        while True:
+            try:
+                await macro_refresh(sm, provs, s.macro_provider, datetime.now(UTC))  # type: ignore[arg-type]
+            except Exception:
+                log.exception("macro_loop_error")
+            await asyncio.sleep(s.macro_poll_interval_s)
+    finally:
+        for p in provs.values():
+            await p._client.aclose()
+
+
 async def news_loop(s: Settings) -> None:
     sm = get_sessionmaker()
     prov = FaireEconomyProvider()
@@ -118,8 +155,31 @@ async def news_loop(s: Settings) -> None:
                 n = await refresh(sm, prov)
                 r = await compute_reactions(sm, s.symbol, datetime.now(UTC))
                 log.info("news_refreshed", events=n, reactions=r)
-            except Exception:
+                async with sm() as session:
+                    await repo.set_heartbeat(
+                        session,
+                        "news",
+                        "ok",
+                        {
+                            "events": n,
+                            "at": datetime.now(UTC).isoformat(),
+                            "source": "forexfactory (faireconomy)",
+                        },
+                    )
+                    await session.commit()
+            except Exception as exc:
                 log.exception("news_loop_error")
+                async with sm() as session:
+                    await repo.set_heartbeat(
+                        session,
+                        "news",
+                        "error",
+                        {
+                            "error": f"{type(exc).__name__}: {exc}"[:200],
+                            "at": datetime.now(UTC).isoformat(),
+                        },
+                    )
+                    await session.commit()
             await asyncio.sleep(3600)
     finally:
         await prov.aclose()
