@@ -100,8 +100,28 @@
       const sessBtn = h('button', { id: 'btn-sess', class: 'btn sm', 'aria-pressed': 'false', title: 'Mostra/nascondi sessioni di mercato, Killzone e aperture sul grafico' }, 'Sessioni');
       const setBtn = on => { sessBtn.classList.toggle('gold', on); sessBtn.setAttribute('aria-pressed', on ? 'true' : 'false'); sessBtn.textContent = on ? 'Sessioni: ON' : 'Sessioni: OFF'; };
       const sessPanel = h('div', { class: 'card', id: 'sess-panel', hidden: true });
+      // ---- Fibonacci Retracement: pulsante + barra contestuale ----
+      const fibBtn = h('button', { id: 'btn-fib', class: 'btn sm', 'aria-pressed': 'false', title: 'Disegna un Fibonacci Retracement sul grafico' }, 'Fib');
+      const fibBar = h('div', { id: 'fib-bar', class: 'small', hidden: true });
+      const fibState = s => {
+        const F = SMCChart.fib, busy = s.mode !== 'idle' || s.selected != null;
+        fibBtn.classList.toggle('gold', busy); fibBtn.setAttribute('aria-pressed', busy ? 'true' : 'false');
+        fibBtn.textContent = s.mode === 'draw1' ? 'Fib: 1° punto' : s.mode === 'draw2' ? 'Fib: 2° punto' : s.selected != null ? 'Fib ✓' : 'Fib';
+        fibBar.hidden = !(busy || s.count > 0);
+        const b = (txt, fn, cls) => h('button', { class: 'btn sm ' + (cls || ''), onclick: fn }, txt), kids = [];
+        if (s.mode === 'draw1') kids.push(h('span', {}, 'Tocca il grafico per il PRIMO punto (oppure trascina da un punto all\'altro).'), b('Annulla', () => F.toggle()));
+        else if (s.mode === 'draw2') kids.push(h('span', {}, 'Tocca il SECONDO punto.'), b('Annulla', () => F.toggle()));
+        else if (s.selected != null) {
+          const f = F.list().find(x => x.id === s.selected);
+          kids.push(h('span', {}, 'Selezionato' + (f ? ': 0 = ' + fmt.px(f.b.p) + ' · 1 = ' + fmt.px(f.a.p) : '') + '. Trascina il corpo per spostarlo, i cerchi per modificare i due punti.'),
+            b('Elimina', () => F.removeSelected(), 'sell'), b('Deseleziona', () => F.toggle()));
+          if (s.count > 1) kids.push(b('Elimina tutti', () => { if (confirm('Eliminare tutti i Fibonacci (' + s.count + ')?')) F.clear(); }, 'sell'));
+        } else kids.push(h('span', {}, s.count + ' Fibonacci sul grafico. Toccane uno per selezionarlo; «Fib» ne aggiunge un altro.'), b('Elimina tutti', () => { if (s.count === 1 || confirm('Eliminare tutti i Fibonacci (' + s.count + ')?')) F.clear(); }, 'sell'));
+        fibBar.replaceChildren(...kids);
+      };
+      fibBtn.onclick = () => { if (SMCChart.fib.mode() === 'idle' && SMCChart.fib.selected() == null && SMCChart.fib.count() >= DCFib.MAX_TOOLS) { DC.toast('Massimo ' + DCFib.MAX_TOOLS + ' strumenti Fibonacci: elimina uno strumento prima', 'err'); return; } SMCChart.fib.toggle(); };
       root.append(h('div', { class: 'card' }, banner,
-        h('div', { class: 'row', id: 'chart-tools' }, sessBtn),
+        h('div', { class: 'row', id: 'chart-tools' }, sessBtn, fibBtn), fibBar,
         h('div', { id: 'tfbtn' }, tfs.map(t => h('button', { 'data-tf': t }, t))),
         h('div', { id: 'layers' }, L.map(([k, n]) => h('label', {}, h('input', { type: 'checkbox', 'data-l': k }), n))),
         h('div', { style: 'position:relative' }, h('canvas', { id: 'chart' }), h('div', { id: 'tip' })), h('div', { id: 'legend' }),
@@ -169,6 +189,7 @@
           h('div', { class: 'small mut' }, 'Le sessioni di mercato e i flussi istituzionali sono informazioni diverse: le sessioni indicano quando, i flussi cosa.'));
       } catch (e) { inst.replaceChildren(h('b', {}, 'Flussi istituzionali'), h('div', { class: 'small sell' }, 'Dati non disponibili: ' + e.message)); } })();
       SMCChart.init(document.getElementById('chart'), document.getElementById('legend'), DC.hdr(), { tf: q.tf || 'M15', until: q.until || null, sessions: on0 });
+      SMCChart.fib.onChange(fibState);
       DC.pageOn('analysis', () => { if (!q.until) SMCChart.load(); });
     },
   });

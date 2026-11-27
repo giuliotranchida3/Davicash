@@ -132,14 +132,18 @@
     ctx.clearRect(0, 0, W, H); placed = [];
     const fg = getComputedStyle(document.body).color;
     if (!data || !data.candles.length) {
+      view = null;
       ctx.fillStyle = fg; ctx.font = '13px system-ui'; ctx.fillText('Nessun dato per ' + tf, 12, 24); return;
     }
     const cs = data.candles, n = cs.length, ml = 4, mr = 56, mt = 8, mb = 18;
     const pw = W - ml - mr, ph = H - mt - mb, cw = pw / n;
     let mn = Math.min(...cs.map(c => c.l)), mx = Math.max(...cs.map(c => c.h));
     if (layers.trade && data.signals) for (const sg of data.signals) for (const v of [sg.sl, sg.tp3, sg.entry]) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
+    for (const f of fibs) for (const q of [f.a, f.b]) { mn = Math.min(mn, q.p); mx = Math.max(mx, q.p); } // gli ancoraggi restano sempre visibili
     const pad = (mx - mn) * 0.06 || 1; mn -= pad; mx += pad;
+    if (lock) { mn = lock.mn; mx = lock.mx; } // durante il disegno/trascinamento la scala non si muove sotto il dito
     const X = i => ml + (i + 0.5) * cw, Y = p => mt + (mx - p) / (mx - mn) * ph;
+    view = { ml, mt, pw, ph, cw, n, mn, mx, cs, tms: TMS_ALL[tf] || 900e3 };
     ctx.save(); ctx.beginPath(); ctx.rect(ml, mt, pw, ph); ctx.clip();
     ctx.font = '10px system-ui'; ctx.textBaseline = 'middle';
     if (layers.sess) drawSessions(cs, X, Y, ml, mt, pw, ph, cw, mn, mx);
@@ -254,6 +258,7 @@
         label('↩', X(i) - 3, Y(e.price) + (e.kind.endsWith('high') ? -10 : 10), C.sweep);
       }
     }
+    drawFibs(); // strumento Fibonacci: sopra a tutto, indipendente dagli indicatori automatici
     ctx.restore();
     // ---- assi ----
     ctx.fillStyle = fg; ctx.font = '10px system-ui'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
@@ -290,6 +295,7 @@
   }
   function hit(ev) {
     const t = document.getElementById('tip'); if (!t) return;
+    if (fibMode !== 'idle' || fibDrag || fibSel != null) { t.style.display = 'none'; return; }
     const r = cv.getBoundingClientRect(), px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left, py = (ev.touches ? ev.touches[0].clientY : ev.clientY) - r.top;
     let best = null, bd = 1e9;
     for (const b of bubbles) { const dd = Math.hypot(b.x - px, b.y - py); if (dd <= b.r + 5 && dd < bd) { best = b; bd = dd; } }
@@ -298,6 +304,147 @@
     const w = t.offsetWidth, left = Math.min(Math.max(4, px + 12), cv.clientWidth - w - 4);
     t.style.left = left + 'px'; t.style.top = Math.max(4, py - t.offsetHeight - 10) + 'px';
   }
+
+  // ===================== FIBONACCI RETRACEMENT: strumento di disegno interattivo =====================
+  // Dati: ancoraggi (tempo, prezzo) salvati nel browser; matematica in fib.js. NON influenza gli indicatori automatici.
+  const TMS_ALL = { M1: 60e3, M5: 300e3, M15: 900e3, H1: 3600e3, H4: 14400e3, D1: 86400e3 };
+  const FIB_KEY = 'dc_fibs';
+  let fibs = [], fibSel = null, fibMode = 'idle', fibDrag = null, fibCb = null, view = null, lock = null, fibSeq = 1;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  function fibLoad() { try { fibs = DCFib.sanitize(localStorage.getItem(FIB_KEY)); } catch (e) { fibs = []; } fibSeq = fibs.reduce((m, f) => Math.max(m, f.id), 0) + 1; }
+  function fibSave() { try { localStorage.setItem(FIB_KEY, JSON.stringify(fibs)); } catch (e) { /* storage non disponibile: gli strumenti restano per questa visita */ } }
+  function fibEmit() { fibSave(); if (cv) cv.style.touchAction = (fibMode !== 'idle' || fibSel != null) ? 'none' : ''; if (fibCb) fibCb({ count: fibs.length, selected: fibSel, mode: fibMode }); }
+  function idxT(t, cs) {
+    if (!cs.length || t <= Date.parse(cs[0].t)) return 0;
+    let lo = 0, hi = cs.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Date.parse(cs[m].t) <= t) lo = m; else hi = m - 1; }
+    return lo;
+  }
+  /** pixel -> (tempo, prezzo), vincolato all'area del grafico */
+  function px2pt(x, y) {
+    const v = view, pos = clamp((x - v.ml) / v.cw, 0, v.n - 1e-9), i = Math.floor(pos);
+    return { t: Date.parse(v.cs[i].t) + (pos - i) * v.tms, p: v.mx - clamp(y - v.mt, 0, v.ph) / v.ph * (v.mx - v.mn) };
+  }
+  const yOf = p => view.mt + (view.mx - p) / (view.mx - view.mn) * view.ph;
+  function pt2px(q) {
+    const v = view, t0 = Date.parse(v.cs[0].t); let x = v.ml;
+    if (q.t >= t0) { const i = idxT(q.t, v.cs); x = v.ml + (i + clamp((q.t - Date.parse(v.cs[i].t)) / v.tms, 0, 1)) * v.cw; }
+    return { x, y: yOf(q.p), out: q.t < t0 || q.t > Date.parse(v.cs[v.n - 1].t) + v.tms };
+  }
+  function drawFibs() {
+    if (!view || !fibs.length) return;
+    const { ml, mt, pw, ph } = view;
+    for (const f of fibs) {
+      const A = pt2px(f.a), B = pt2px(f.b), sel = f.id === fibSel, L = DCFib.levels(f.a, f.b);
+      const x0 = Math.min(A.x, B.x), x1 = Math.max(Math.max(A.x, B.x), x0 + 60);
+      ctx.save(); ctx.textBaseline = 'middle';
+      for (let k = 0; k < 6; k++) { // fasce tra i livelli 0 -> 1
+        const ya = yOf(L[k].price), yb = yOf(L[k + 1].price);
+        ctx.globalAlpha = sel ? 0.1 : 0.06; ctx.fillStyle = L[k + 1].color; ctx.fillRect(x0, Math.min(ya, yb), x1 - x0, Math.abs(yb - ya));
+      }
+      ctx.globalAlpha = 1; ctx.font = '10px system-ui';
+      for (const l of L) {
+        const y = yOf(l.price); if (y < mt - 2 || y > mt + ph + 2) continue;
+        ctx.strokeStyle = l.color; ctx.lineWidth = sel ? 1.7 : 1.1; ctx.setLineDash(l.r === 0 || l.r === 1 ? [] : [6, 3]);
+        ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke(); ctx.setLineDash([]);
+        const txt = (x1 - x0 > 150 ? l.r + ' · ' + l.pct + ' · ' : l.pct + ' ') + l.price.toFixed(2), tw = ctx.measureText(txt).width;
+        ctx.fillStyle = 'rgba(10,10,11,.75)'; ctx.fillRect(x0 + 2, y - 14, tw + 6, 12); ctx.fillStyle = l.color; ctx.fillText(txt, x0 + 5, y - 8);
+      }
+      ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); ctx.setLineDash([]);
+      for (const [P, lab] of [[A, '1'], [B, '0']]) { // ancoraggi: cerchi pieni se selezionato, puntini altrimenti; vuoti se fuori dalla finestra visibile
+        ctx.beginPath(); ctx.arc(P.x, P.y, sel ? 6 : 3, 0, 7); ctx.fillStyle = P.out ? 'rgba(10,10,11,.9)' : (sel ? '#fff' : '#d4af37'); ctx.fill(); ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 1.5; ctx.stroke();
+        if (sel) { ctx.fillStyle = '#d4af37'; ctx.font = '9px system-ui'; ctx.fillText(lab, P.x + 8, P.y - 8); }
+      }
+      ctx.restore();
+    }
+  }
+  function fibHit(x, y) {
+    if (!view) return null;
+    for (let k = fibs.length - 1; k >= 0; k--) {
+      const f = fibs[k], A = pt2px(f.a), B = pt2px(f.b), R = 16;
+      if (Math.hypot(x - A.x, y - A.y) <= R) return { f, kind: 'a' };
+      if (Math.hypot(x - B.x, y - B.y) <= R) return { f, kind: 'b' };
+      const x0 = Math.min(A.x, B.x) - 6, x1 = Math.max(Math.max(A.x, B.x), Math.min(A.x, B.x) + 60) + 6;
+      if (x < x0 || x > x1) continue;
+      const ys = DCFib.levels(f.a, f.b).map(l => yOf(l.price));
+      if (y >= Math.min(ys[0], ys[6]) - 6 && y <= Math.max(ys[0], ys[6]) + 6) return { f, kind: 'move' };
+      if (ys.slice(7).some(v => Math.abs(y - v) <= 8)) return { f, kind: 'move' };
+    }
+    return null;
+  }
+  const evXY = ev => { const r = cv.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+  const curFib = () => fibs.find(f => f.id === fibSel) || null;
+  function fibEnd(discard) {
+    const f = curFib();
+    if (f && fibMode === 'draw2') {
+      const A = pt2px(f.a), B = pt2px(f.b);
+      if (discard || Math.hypot(A.x - B.x, A.y - B.y) < 4) { fibs = fibs.filter(x => x.id !== f.id); fibSel = null; }
+    }
+    fibMode = 'idle'; fibDrag = null; lock = null; fibEmit(); render();
+  }
+  function fibDown(ev) {
+    if (!view || (ev.button !== undefined && ev.button > 0)) return;
+    const { x, y } = evXY(ev);
+    if (fibMode === 'draw1') {
+      const A = px2pt(x, y), f = { id: fibSeq++, a: A, b: { ...A } };
+      fibs.push(f); fibSel = f.id; fibMode = 'draw2'; lock = { mn: view.mn, mx: view.mx };
+      fibDrag = { kind: 'draw', sx: x, sy: y, moved: false };
+      try { cv.setPointerCapture(ev.pointerId); } catch (e) { /* non supportato */ }
+      fibEmit(); render(); ev.preventDefault(); return;
+    }
+    if (fibMode === 'draw2') { const f = curFib(); if (f) f.b = px2pt(x, y); fibEnd(false); ev.preventDefault(); return; }
+    const h = fibHit(x, y);
+    if (!h) { if (fibSel != null) { fibSel = null; fibEmit(); render(); } return; }
+    fibSel = h.f.id; lock = { mn: view.mn, mx: view.mx };
+    const A = pt2px(h.f.a), B = pt2px(h.f.b);
+    fibDrag = { kind: h.kind, sx: x, sy: y, ax: A.x, ay: A.y, bx: B.x, by: B.y };
+    try { cv.setPointerCapture(ev.pointerId); } catch (e) { /* non supportato */ }
+    fibEmit(); render(); ev.preventDefault();
+  }
+  function fibMove(ev) {
+    if (!view) return;
+    const { x, y } = evXY(ev), f = curFib();
+    if (fibMode === 'draw2' && f) { f.b = px2pt(x, y); if (fibDrag && Math.hypot(x - fibDrag.sx, y - fibDrag.sy) > 8) fibDrag.moved = true; render(); return; }
+    if (fibDrag && f) {
+      const d = fibDrag;
+      if (d.kind === 'a') f.a = px2pt(x, y);
+      else if (d.kind === 'b') f.b = px2pt(x, y);
+      else if (d.kind === 'move') {
+        const v = view, dx = clamp(x - d.sx, v.ml - Math.min(d.ax, d.bx), v.ml + v.pw - Math.max(d.ax, d.bx)), dy = clamp(y - d.sy, v.mt - Math.min(d.ay, d.by), v.mt + v.ph - Math.max(d.ay, d.by));
+        f.a = px2pt(d.ax + dx, d.ay + dy); f.b = px2pt(d.bx + dx, d.by + dy);
+      }
+      render(); ev.preventDefault(); return;
+    }
+    cv.style.cursor = fibMode !== 'idle' ? 'crosshair' : fibHit(x, y) ? 'move' : '';
+  }
+  function fibUp() {
+    if (fibDrag && fibDrag.kind === 'draw') { const moved = fibDrag.moved; fibDrag = null; if (moved) fibEnd(false); return; } // trascinando: disegno finito; con un tocco: si attende il 2° punto
+    if (fibDrag) { fibDrag = null; lock = null; fibEmit(); render(); }
+  }
+  function fibKey(ev) {
+    if (!cv || !document.getElementById('chart') || document.getElementById('chart') !== cv) return;
+    const tg = (ev.target && ev.target.tagName) || ''; if (/INPUT|SELECT|TEXTAREA/.test(tg)) return;
+    if (ev.key === 'Escape') { if (fibMode !== 'idle') fibEnd(true); else if (fibSel != null) { fibSel = null; fibEmit(); render(); } }
+    else if ((ev.key === 'Delete' || ev.key === 'Backspace') && fibSel != null && fibMode === 'idle') { fibRemove(fibSel); ev.preventDefault(); }
+  }
+  function fibRemove(id) { fibs = fibs.filter(f => f.id !== id); if (fibSel === id) fibSel = null; fibMode = 'idle'; fibDrag = null; lock = null; fibEmit(); render(); }
+  const fibApi = {
+    /** Pulsante «Fib»: senza selezione avvia il disegno; in disegno lo annulla; con uno strumento selezionato lo deseleziona. */
+    toggle() {
+      if (fibMode !== 'idle') { fibEnd(true); return; }
+      if (fibSel != null) { fibSel = null; fibEmit(); render(); return; }
+      if (fibs.length >= DCFib.MAX_TOOLS) return;
+      fibMode = 'draw1'; fibEmit();
+    },
+    removeSelected() { if (fibSel != null) fibRemove(fibSel); },
+    clear() { fibs = []; fibSel = null; fibMode = 'idle'; fibDrag = null; lock = null; fibEmit(); render(); },
+    onChange(cb) { fibCb = cb; fibEmit(); },
+    list: () => fibs.map(f => ({ id: f.id, a: { ...f.a }, b: { ...f.b }, levels: DCFib.levels(f.a, f.b) })),
+    selected: () => fibSel, mode: () => fibMode, count: () => fibs.length,
+    /** Posizione in pixel (CSS, relativa al canvas) dei due ancoraggi: serve ai test per trascinare il punto giusto. */
+    px(id) { const f = fibs.find(x => x.id === id); return view && f ? { a: pt2px(f.a), b: pt2px(f.b) } : null; },
+    view: () => view && { ml: view.ml, mt: view.mt, pw: view.pw, ph: view.ph, mn: view.mn, mx: view.mx, n: view.n, cw: view.cw },
+  };
 
   const LEGEND_SESS = [
     ['Tokyo', 'box', '59,130,246'], ['Londra', 'box', '212,175,55'], ['New York', 'box', '34,197,94'],
@@ -333,9 +480,11 @@
 
   window.SMCChart = {
     init(canvas, legend, headers, opts) {
-      cv = canvas; ctx = cv.getContext('2d'); legendEl = legend; hdr = headers || {}; layers.sess = !!(opts && opts.sessions); buildLegend(); until = (opts && opts.until) || null; if (opts && opts.tf) tf = opts.tf;
+      fibLoad(); fibSel = null; fibMode = 'idle'; fibDrag = null; lock = null; cv = canvas; ctx = cv.getContext('2d'); legendEl = legend; hdr = headers || {}; layers.sess = !!(opts && opts.sessions); buildLegend(); until = (opts && opts.until) || null; if (opts && opts.tf) tf = opts.tf;
       document.querySelectorAll('#tfbtn button').forEach(b => b.onclick = () => load(b.dataset.tf));
       document.querySelectorAll('#layers input').forEach(i => { i.checked = layers[i.dataset.l]; i.onchange = () => { layers[i.dataset.l] = i.checked; render(); }; });
+      cv.addEventListener('pointerdown', fibDown); cv.addEventListener('pointermove', fibMove); cv.addEventListener('pointerup', fibUp); cv.addEventListener('pointercancel', fibUp);
+      if (!window.__fibKeys) { window.__fibKeys = true; document.addEventListener('keydown', fibKey); }
       cv.addEventListener('mousemove', hit); cv.addEventListener('click', hit); cv.addEventListener('touchstart', hit, { passive: true });
       cv.addEventListener('mouseleave', () => { const t = document.getElementById('tip'); if (t) t.style.display = 'none'; });
       window.removeEventListener('resize', render); window.addEventListener('resize', render);
@@ -349,6 +498,7 @@
       if (!on) { sess = null; return Promise.resolve(); }
       return loadSessions().then(render);
     },
+    fib: fibApi,
     sessionsOn: () => layers.sess, sessionsData: () => sess, supportsSessions: () => !!TFMS[tf],
   };
 })();

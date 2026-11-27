@@ -5,3 +5,8 @@ Richiedono: Postgres con le migrazioni applicate, API in esecuzione su `localhos
 Gli script scrivono nella tabella `system_heartbeat` e la ripuliscono a fine test: usare un database di sviluppo.
 
 - `spread.e2e.js` — riquadro SPREAD: normale, critico, feed non disponibile (nessun valore vecchio come attuale).
+- `time_decay.e2e.js` — segnali in attesa/scaduti/invalidati/liquidità consumata, pannello LIVE, impostazioni.
+- `sessions.e2e.js` — sessioni di mercato sul grafico LIVE (richiede candele nel DB: le inserisce e le rimuove).
+- `fib.e2e.js` — Fibonacci interattivo (mouse e tocco).
+
+Test unitari del frontend (matematica Fibonacci): `cd web && node --test`.

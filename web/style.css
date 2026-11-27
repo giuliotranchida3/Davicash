@@ -47,3 +47,4 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:6px}
 .spark{width:100%;height:32px;display:block}.spark-empty{padding:6px 0}.sparkbox{margin:8px 0 4px}.spread-tile .lv{padding:2px 0}
 .decay{margin:4px 0}.decay-row{border-top:1px solid var(--line);padding:8px 0}.decay-row:first-child{border-top:0}
 #chart-tools{margin-bottom:8px}#btn-sess[aria-pressed=true]{background:var(--gold);color:#111;border-color:var(--gold)}
+#btn-fib[aria-pressed=true]{background:var(--gold);color:#111;border-color:var(--gold)}#fib-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px}#fib-bar span{flex:1 1 180px}
