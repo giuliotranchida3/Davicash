@@ -136,6 +136,14 @@
           h('label', { class: 'chk' }, h('input', { id: 's-veto', type: 'checkbox', checked: st.veto_htf_opposed }), 'Veto se i timeframe superiori sono contrari'), h('label', { class: 'chk' }, h('input', { id: 's-req', type: 'checkbox', checked: st.require_htf_data }), 'Veto se mancano dati sui timeframe superiori'),
           h('label', { class: 'f' }, 'Pesi delle conferme (somma = 100) · somma attuale: '), wsum, h('div', { class: 'grid c4' }, wInputs),
           h('button', { class: 'btn gold', style: 'margin-top:10px', onclick: () => save('strategy', () => ({ min_signal_score: nv('s-min'), threshold_watch: nv('s-w'), threshold_interesting: nv('s-i'), threshold_high: nv('s-h'), signal_tfs: [...document.querySelectorAll('.stf:checked')].map(x => x.value), veto_htf_opposed: ck('s-veto'), require_htf_data: ck('s-req'), weights: Object.fromEntries(Object.keys(st.weights).map(k => [k, nv('w-' + k)])) })) }, 'Salva strategia'));
+        const dc = S.decay;
+        const decayCard = h('div', { class: 'card' }, h('b', {}, 'Time-Decay dei segnali in attesa (parametri avanzati)'),
+          h('div', { class: 'small mut' }, 'Un segnale non ancora eseguito perde validità: scade dopo N candele del suo timeframe, oppure viene annullato se TP1 o la liquidità-obiettivo sono raggiunti senza ingresso. Non tocca mai le operazioni già aperte.'),
+          h('div', { class: 'grid c3' }, input('d-bars', 'Candele di validità (1-200)', 'number', st.validity_bars, { step: '1', min: '1', max: '200' })),
+          h('label', { class: 'chk' }, h('input', { id: 'd-tp1', type: 'checkbox', checked: dc.tp1_before_entry }), 'Annulla se TP1 è raggiunto prima dell\'ingresso'),
+          h('label', { class: 'chk' }, h('input', { id: 'd-liq', type: 'checkbox', checked: dc.liquidity_check }), 'Annulla se la liquidità-obiettivo è già stata consumata'),
+          h('button', { class: 'btn gold', style: 'margin-top:10px', onclick: async () => { try { await DC.api('/settings/strategy', { method: 'PUT', body: { validity_bars: Math.round(nv('d-bars')) } }); await DC.api('/settings/decay', { method: 'PUT', body: { tp1_before_entry: ck('d-tp1'), liquidity_check: ck('d-liq') } }); DC.toast('Salvato: vale per i nuovi segnali', 'ok'); } catch (e) { DC.toast(e.message, 'err'); } } }, 'Salva Time-Decay'),
+          h('div', { class: 'small mut' }, 'I segnali già generati mantengono i parametri con cui sono nati.'));
         const newsCard = h('div', { class: 'card' }, h('b', {}, 'Filtro notizie'), h('label', { class: 'chk' }, h('input', { id: 'n-en', type: 'checkbox', checked: nw.enabled }), 'Sospendi i nuovi segnali attorno agli eventi'),
           h('div', { class: 'grid c3' }, input('n-b', 'Minuti prima', 'number', nw.before_min), input('n-a', 'Minuti dopo', 'number', nw.after_min), h('div', {}, h('label', { class: 'f' }, 'Impatto minimo'), h('select', { id: 'n-i' }, ['high', 'medium', 'low'].map(x => h('option', { value: x, selected: x === nw.min_impact }, { high: 'Alto', medium: 'Medio', low: 'Basso' }[x])))))
           , h('div', { class: 'small mut' }, 'Finestre estese (min prima/dopo): ' + Object.entries(nw.extended).map(([k, x]) => k + ' ' + x[0] + '/' + x[1]).join(' · ')),
@@ -152,7 +160,7 @@
           h('div', { class: 'small' }, 'Autenticazione: ' + (sys.auth.required ? 'attiva' : 'NON attiva (solo sviluppo)') + ' · Telegram in coda ' + sys.telegram.pending + ', falliti ' + sys.telegram.failed + ' · ' + sys.live_trading),
           h('details', {}, h('summary', {}, 'Ultimi accessi'), h('table', {}, h('tbody', {}, sys.recent_access.map(a => h('tr', {}, h('td', {}, fmt.t(a.ts)), h('td', {}, a.ip), h('td', {}, a.event)))))),
           sys.auth.required ? h('button', { class: 'btn sm', style: 'margin-top:8px', onclick: () => { try { sessionStorage.removeItem('dc_jwt'); } catch (e) { /* nessuno */ } DC.token = ''; location.reload(); } }, 'Esci') : null);
-        box.replaceChildren(modeCard, riskCard, stratCard, newsCard, insCard, costCard, notifCard, sysCard);
+        box.replaceChildren(modeCard, riskCard, stratCard, decayCard, newsCard, insCard, costCard, notifCard, sysCard);
       };
       root.append(h('h2', {}, 'Impostazioni'), box); load();
     },

@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from davicash.analysis.flow.types import FBar
+from davicash.core import appconfig
 from davicash.data import repository as repo
 from davicash.data.timeframes import TF_MINUTES
 from davicash.models import BacktestRun
@@ -97,8 +98,9 @@ async def run_job(
         async with sm() as s:
             bars, cov = await load_inputs(s, symbol, tf, start, end, strat)
             events = await load_events(s, start - timedelta(hours=3), end + timedelta(hours=3))
+            decay = await appconfig.load(s, "decay")
         res = await asyncio.to_thread(
-            run_backtest, bars, tf, start, end, strat, risk, inst, sim, events, news_p, cov
+            run_backtest, bars, tf, start, end, strat, risk, inst, sim, events, news_p, cov, decay
         )
         d = res.to_dict()
         d["assumptions"].append(

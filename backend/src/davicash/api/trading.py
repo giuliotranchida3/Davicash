@@ -44,6 +44,8 @@ from davicash.trading.params import INSTRUMENT_PRESETS, STRATEGY_VERSION
 from davicash.trading.service import ACTIVE, signal_dict
 from davicash.trading.stats import TradeRec, full_report
 
+NOT_FILLED_FINAL = ("cancelled", "expired", "invalidated", "liquidity_consumed")
+
 router = APIRouter(dependencies=[Depends(require_auth)])
 _bg: set[asyncio.Task[None]] = set()
 
@@ -296,7 +298,7 @@ async def stats(
         "signals_total": len(rows),
         "by_status": by_status,
         "simulated_trades": len(recs),
-        "not_filled": sum(1 for x in rows if not x.filled and x.status in ("cancelled", "expired")),
+        "not_filled": sum(1 for x in rows if not x.filled and x.status in NOT_FILLED_FINAL),
         "open": sum(1 for x in rows if x.status in ACTIVE),
         "report": rep,
         "equity": curve,

@@ -79,12 +79,16 @@ def test_gap_through_stop_exits_at_open_not_stop():
 def test_limit_not_filled_expires_and_invalidation_cancels():
     r = run(plan(), [(101.5, 102.0, 101.2, 101.5)] * 12, expire=T0 + timedelta(minutes=5))
     assert r.status == "expired" and not r.filled and r.pnl == 0.0 and r.r is None
-    c = run(
-        plan(), [(100.8, 101, 100.5, 100.6), (99, 99.5, 97.0, 97.5)]
-    )  # chiude sotto lo stop senza ingresso
-    assert c.status == "cancelled" and "invalidato" in c.events[-1].note
+    # Il prezzo attraversa l'ingresso e chiude oltre lo stop nella stessa barra: l'ordine limite SI ESEGUE e
+    # viene fermato (perdita registrata). Prima della correzione veniva «annullato» e la perdita spariva.
+    c = run(plan(), [(100.8, 101, 100.5, 100.6), (99, 99.5, 97.0, 97.5)])
+    assert c.filled and c.status == "closed_sl" and c.pnl < 0
     m = run(plan(), [(101.5, 102.6, 101.2, 102.5)])  # TP1 senza ingresso
-    assert m.status == "cancelled" and "TP1" in m.events[-1].note
+    assert (
+        m.status == "invalidated"
+        and "TP1" in m.events[-1].note
+        and m.decay["reason_code"] == "tp1_before_entry"
+    )
 
 
 def test_market_entry_next_open_plus_slippage():

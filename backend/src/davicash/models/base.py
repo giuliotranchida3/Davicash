@@ -170,8 +170,8 @@ class Signal(Base):
     timeframe: Mapped[str] = mapped_column(String(4))
     direction: Mapped[str] = mapped_column(String(4))  # BUY | SELL
     status: Mapped[str] = mapped_column(
-        String(14)
-    )  # pending open tp1 tp2 closed_tp3 closed_sl closed_be cancelled expired
+        String(20)
+    )  # pending open tp1 tp2 closed_tp3 closed_sl closed_be cancelled expired invalidated liquidity_consumed
     score: Mapped[Decimal] = mapped_column(Numeric(6, 2))
     level: Mapped[str] = mapped_column(String(20))
     bar_ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # apertura barra del segnale
@@ -214,7 +214,7 @@ class SignalEvent(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     signal_id: Mapped[int] = mapped_column(BigInteger)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    type: Mapped[str] = mapped_column(String(16))
+    type: Mapped[str] = mapped_column(String(24))
     price: Mapped[Decimal | None] = mapped_column(PRICE, nullable=True)
     lots: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=0)
     note: Mapped[str] = mapped_column(String(200), default="")

@@ -14,6 +14,8 @@ STATUS_IT = {
     "closed_be": "CHIUSO A PAREGGIO",
     "cancelled": "SEGNALE ANNULLATO",
     "expired": "SEGNALE SCADUTO",
+    "invalidated": "SEGNALE INVALIDATO",
+    "liquidity_consumed": "LIQUIDITÀ CONSUMATA – SEGNALE ANNULLATO",
 }
 MODE_IT = {
     "paper": "PAPER TRADING (simulazione, nessun ordine reale)",
@@ -63,6 +65,8 @@ def event_text(
         "be": "CHIUSO A PAREGGIO",
         "cancelled": "SEGNALE ANNULLATO",
         "expired": "SEGNALE SCADUTO",
+        "invalidated": "SEGNALE INVALIDATO",
+        "liquidity_consumed": "LIQUIDITÀ CONSUMATA – SEGNALE ANNULLATO",
     }.get(kind, kind.upper())
     t = f"DAVICASH – {title}\n\n{s['direction']} XAU/USD {s['timeframe']}"
     if price is not None:

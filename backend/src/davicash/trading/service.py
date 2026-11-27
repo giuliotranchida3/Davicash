@@ -30,6 +30,7 @@ from davicash.trading.context import build_context
 from davicash.trading.paper import SimEvent, TradeResult, simulate
 from davicash.trading.params import (
     STRATEGY_VERSION,
+    DecayParams,
     InstrumentSpec,
     RiskParams,
     SimParams,
@@ -50,6 +51,8 @@ EVENT_CATEGORY = {
     "be": "sl_hit",
     "cancelled": "cancelled",
     "expired": "cancelled",
+    "invalidated": "cancelled",
+    "liquidity_consumed": "cancelled",
 }
 
 
@@ -75,6 +78,8 @@ def plan_from_dict(d: dict[str, Any]) -> TradePlan:
         d["space_r"],
         tuple(d["entry_zone"]) if d.get("entry_zone") else None,
         list(d.get("notes", [])),
+        liquidity_ref=d.get("liquidity_ref"),
+        liquidity_source=d.get("liquidity_source", ""),
     )
 
 
@@ -189,6 +194,7 @@ class TradingService:
             inst: InstrumentSpec = await appconfig.load(s, "instrument")
             sim: SimParams = await appconfig.load(s, "sim")
             news_p: NewsParams = await appconfig.load(s, "news")
+            decay: DecayParams = await appconfig.load(s, "decay")
         for tf in strat.signal_tfs:
             async with self.sm() as s:
                 bars = await self._load_bars(s, {tf, *strat.htf_map.get(tf, ())})
@@ -207,7 +213,7 @@ class TradingService:
                 created = None
                 if mode == "paper" and dec.kind == "signal":
                     created = await self._create_signal(
-                        s, dec, S.close_ts[i], strat, risk, inst, sim, mode
+                        s, dec, S.close_ts[i], strat, risk, inst, sim, decay, mode
                     )
                 await s.commit()
                 out.append({**payload, "signal_id": created})
@@ -222,6 +228,7 @@ class TradingService:
         risk: RiskParams,
         inst: InstrumentSpec,
         sim: SimParams,
+        decay: DecayParams,
         mode: str,
     ) -> int | None:
         assert d.plan is not None and d.fingerprint is not None
@@ -260,6 +267,7 @@ class TradingService:
                 "strategy": strat.to_dict(),
                 "risk": risk.to_dict(),
                 "sim": sim.to_dict(),
+                "decay": decay.to_dict(),
                 "instrument": asdict(inst),
             },
         }
@@ -334,6 +342,10 @@ class TradingService:
                     }
                 )
                 sim = SimParams(**snap["sim"])
+                decay = DecayParams(
+                    **snap.get("decay", {})
+                )  # segnali precedenti: valori predefiniti
+                max_bars = int(snap["strategy"].get("validity_bars", 8))
                 inst = InstrumentSpec(**snap["instrument"])
                 plan = plan_from_dict(dict(x.plan))
                 m1 = [
@@ -351,7 +363,18 @@ class TradingService:
                         )
                     ).scalars()
                 ]
-                res = simulate(plan, m1, x.created_ts, x.valid_until, risk, inst, sim)
+                res = simulate(
+                    plan,
+                    m1,
+                    x.created_ts,
+                    x.valid_until,
+                    risk,
+                    inst,
+                    sim,
+                    tf_minutes=TF_MINUTES[x.timeframe],
+                    max_bars=max_bars,
+                    decay=decay,
+                )
                 changed += await self._apply(s, x, res, plan, m1, now)
                 await s.commit()
         return changed
@@ -395,6 +418,7 @@ class TradingService:
             "ambiguous_bars": res.ambiguous_bars,
             "notes": res.notes,
             "lots_open": res.lots_open,
+            "decay": res.decay,
         }
         x.updated_at = now
         row = signal_dict(x)

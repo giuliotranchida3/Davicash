@@ -28,7 +28,7 @@ from fakes import FakeProvider
 from test_backtest import BARS, M1, RELAXED, START
 
 SYM = "TESTTRD"
-KEYS = ("strategy", "risk", "mode", "sim", "instrument", "news", "notify", "evaluation:M5")
+KEYS = ("strategy", "risk", "mode", "sim", "instrument", "news", "notify", "decay", "evaluation:M5")
 END = M1[-1].ts_open + timedelta(minutes=1)
 REF = run_backtest(BARS, "M5", START, END, RELAXED, RiskParams(), InstrumentSpec(), SimParams())
 FIRST = REF.trades[0]
@@ -46,7 +46,7 @@ async def clean():
         await s.commit()
 
 
-async def configure(mode="paper", feed_ok=True, spread=None):
+async def configure(mode="paper", feed_ok=True, spread=None, validity_bars=None):
     async with get_sessionmaker()() as s:
         await appconfig.save(
             s,
@@ -59,6 +59,7 @@ async def configure(mode="paper", feed_ok=True, spread=None):
                 "threshold_high": 70,
                 "veto_htf_opposed": False,
                 "htf_map": {"M5": ["M15", "H1"]},
+                **({"validity_bars": validity_bars} if validity_bars else {}),
             },
         )
         await appconfig.set_mode(s, mode)
@@ -350,3 +351,65 @@ async def test_observed_spread_is_recorded_as_observed_in_the_plan():
     async with get_sessionmaker()() as s:
         sig = (await s.execute(select(Signal))).scalar_one()
     assert sig.plan["spread_source"] == "observed" and sig.plan["spread"] == pytest.approx(0.3)
+
+
+async def _flat_after(t0, sig, minutes):
+    """M1 sintetiche piatte tra ingresso e TP1: il limite non viene mai raggiunto e TP1 neanche."""
+    from datetime import timedelta as td
+    from decimal import Decimal as D
+
+    px = D(str(round(float(sig.entry) + 0.4 * (float(sig.tp1) - float(sig.entry)), 2)))
+    from fakes import candle
+
+    raw = [candle(t0 + td(minutes=k), price=str(px), spread="0.01") for k in range(minutes)]
+    ing = Ingestor(FakeProvider(raw), get_sessionmaker(), SYM)
+    await ing.ingest(raw, t0 + td(minutes=minutes, seconds=15))
+
+
+async def _load_sig():
+    async with get_sessionmaker()() as s:
+        sig = (await s.execute(select(Signal))).scalar_one()
+        evs = (
+            (await s.execute(select(SignalEvent).where(SignalEvent.signal_id == sig.id)))
+            .scalars()
+            .all()
+        )
+        notes = (await s.execute(select(Notification))).scalars().all()
+    return sig, evs, notes
+
+
+async def test_time_decay_live_counts_candles_survives_restart_and_logs_expiry():
+    """Scadenza a 4 candele M5; il conteggio non si azzera con un riavvio; ogni variazione è nello storico."""
+    await clean()
+    await configure(validity_bars=4)
+    t0 = FIRST.created_ts
+    await ingest_until(t0)
+    s1 = TradingService(get_sessionmaker(), SYM)
+    out = await s1.evaluate(t0)
+    assert out[0]["signal_id"]
+    sig, _, _ = await _load_sig()
+    assert sig.params_snapshot["decay"] == {"tp1_before_entry": True, "liquidity_check": True}
+    assert sig.params_snapshot["strategy"]["validity_bars"] == 4
+    await _flat_after(t0, sig, 8)  # 8 minuti = 1 candela M5 completa
+    await s1.update_lifecycle(t0 + timedelta(minutes=8, seconds=20))
+    sig, _, _ = await _load_sig()
+    d = sig.result["decay"]
+    assert sig.status == "pending" and d["elapsed_bars"] == 1 and d["remaining_bars"] == 3
+    # riavvio (nuovo servizio, nessuno stato in memoria): il conteggio prosegue invece di ripartire
+    s2 = TradingService(get_sessionmaker(), SYM)
+    await _flat_after(t0 + timedelta(minutes=8), sig, 7)  # fino a 15 minuti = 3 candele complete
+    await s2.update_lifecycle(t0 + timedelta(minutes=15, seconds=20))
+    sig, _, _ = await _load_sig()
+    assert sig.status == "pending" and sig.result["decay"]["elapsed_bars"] == 2
+    await _flat_after(t0 + timedelta(minutes=15), sig, 8)  # fino a 23 minuti: 4 candele complete
+    await s2.update_lifecycle(t0 + timedelta(minutes=23, seconds=20))
+    sig, evs, notes = await _load_sig()
+    assert sig.status == "expired" and not sig.filled and sig.closed_ts is not None
+    assert sig.result["decay"]["reason_code"] == "limit_expired"
+    assert [e.type for e in sorted(evs, key=lambda e: e.ts)] == ["created", "expired"]
+    assert "4 candele M5" in next(e for e in evs if e.type == "expired").note
+    assert any(n.category == "cancelled" and n.dedupe_key.endswith(":expired") for n in notes)
+    assert (
+        await s2.update_lifecycle(t0 + timedelta(minutes=24)) == 0
+    )  # stato finale: niente più eventi
+    await clean()

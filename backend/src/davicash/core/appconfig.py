@@ -20,6 +20,7 @@ from davicash.models import Setting
 from davicash.news.engine import NewsParams
 from davicash.trading.params import (
     INSTRUMENT_PRESETS,
+    DecayParams,
     InstrumentSpec,
     RiskParams,
     SimParams,
@@ -47,6 +48,7 @@ DEFAULTS: dict[str, Any] = {
     "strategy": StrategyParams,
     "news": NewsParams,
     "sim": SimParams,
+    "decay": DecayParams,
     "instrument": InstrumentSpec,
 }
 
@@ -132,6 +134,7 @@ def _validate(section: str, obj: Any) -> None:
                 "min_signal_score deve essere >= soglia di monitoraggio",
             ),
             (s.lookback_bars >= 1 and s.validity_bars >= 1, "finestre >= 1"),
+            (s.validity_bars <= 200, "candele di validità (Time-Decay) al massimo 200"),
         ]
     elif section == "news":
         n: NewsParams = obj

@@ -21,6 +21,7 @@ from davicash.trading.context import build_context
 from davicash.trading.paper import TradeResult, simulate
 from davicash.trading.params import (
     STRATEGY_VERSION,
+    DecayParams,
     InstrumentSpec,
     RiskParams,
     SimParams,
@@ -126,8 +127,10 @@ def run_backtest(
     news_events: list[NewsEvent] | None = None,
     news_params: NewsParams | None = None,
     coverage: dict[str, Any] | None = None,
+    decay: DecayParams | None = None,
 ) -> BacktestResult:
     strategy.validate()
+    dparams = decay or DecayParams()
     inst.validate()
     need = {tf, *strategy.htf_map.get(tf, ())}
     ctx = build_context(bars_by_tf, strategy, need)
@@ -181,7 +184,18 @@ def run_backtest(
         seen.add(dec.fingerprint)
         counts["signal"] += 1
         k0 = bisect_left(fine_ts, t)
-        res = simulate(dec.plan, fine[k0:], t, t + strategy.validity_bars * dur, risk, inst, sim)
+        res = simulate(
+            dec.plan,
+            fine[k0:],
+            t,
+            t + strategy.validity_bars * dur,
+            risk,
+            inst,
+            sim,
+            tf_minutes=TF_MINUTES[tf],
+            max_bars=strategy.validity_bars,
+            decay=dparams,
+        )
         pd = dec.plan.to_dict()
         pd["direction_internal"] = dec.plan.direction
         trades.append(

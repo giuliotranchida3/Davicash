@@ -9,7 +9,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-STRATEGY_VERSION = "strategy-1"
+STRATEGY_VERSION = (
+    "strategy-2"  # 2: Time-Decay (scadenza a candele, TP1 pre-ingresso, liquidità consumata)
+)
 
 # Pesi per FAMIGLIA di conferma (somma 100). Ogni famiglia conta al massimo una volta.
 DEFAULT_WEIGHTS: dict[str, float] = {
@@ -106,6 +108,24 @@ class RiskParams:
     tp_split: tuple[float, float, float] = (0.4, 0.3, 0.3)
     breakeven_after_tp1: bool = True
     cluster_atr: float = 0.2  # target entro 0.2 ATR vengono fusi
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class DecayParams:
+    """Time-Decay dei segnali IN ATTESA (mai delle operazioni già eseguite).
+
+    Il numero di candele di validità è `StrategyParams.validity_bars` (candele del timeframe del segnale).
+    Qui sono gli interruttori delle altre due regole."""
+
+    tp1_before_entry: bool = (
+        True  # annulla se il prezzo raggiunge TP1 senza aver mai eseguito l'ingresso
+    )
+    liquidity_check: bool = (
+        True  # annulla se la liquidità-obiettivo viene raggiunta prima dell'ingresso
+    )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
