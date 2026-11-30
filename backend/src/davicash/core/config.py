@@ -16,6 +16,11 @@ class Settings(BaseSettings):
 
     data_provider: Literal["twelvedata", "oanda"] = "twelvedata"
     twelvedata_api_key: str = ""
+    # Dati macro per il Radar (DXY, US10Y): "none" = non collegati (il Radar lo dichiara, nessun effetto sul punteggio)
+    macro_provider: Literal["none", "twelvedata"] = "none"
+    macro_dxy_symbol: str = "DXY"
+    macro_us10y_symbol: str = "US10Y"
+    macro_poll_interval_s: float = 900.0
     # Intervalli di polling. Piano gratuito Twelve Data: ~800 richieste/giorno => >=120 s.
     candle_poll_interval_s: float = 120.0
     quote_poll_interval_s: float = 2.0  # usato solo se il provider offre bid/ask

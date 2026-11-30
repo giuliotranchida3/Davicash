@@ -1,7 +1,7 @@
 name: davicash-backend
 on:
   push:
-    paths: ["backend/**", ".github/workflows/davicash-backend.yml"]
+    paths: ["backend/**", "web/**", "demo/**", ".github/workflows/davicash-backend.yml"]
   pull_request:
     paths: ["backend/**"]
 jobs:
@@ -27,3 +27,13 @@ jobs:
       - run: mypy src
       - run: alembic upgrade head
       - run: pytest -v
+  web-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: node --test
+        working-directory: web
+      - name: Sintassi JavaScript
+        run: for f in web/*.js demo/*.js; do node --check "$f"; done

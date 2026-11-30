@@ -170,8 +170,8 @@ class Signal(Base):
     timeframe: Mapped[str] = mapped_column(String(4))
     direction: Mapped[str] = mapped_column(String(4))  # BUY | SELL
     status: Mapped[str] = mapped_column(
-        String(14)
-    )  # pending open tp1 tp2 closed_tp3 closed_sl closed_be cancelled expired
+        String(20)
+    )  # pending open tp1 tp2 closed_tp3 closed_sl closed_be cancelled expired invalidated liquidity_consumed
     score: Mapped[Decimal] = mapped_column(Numeric(6, 2))
     level: Mapped[str] = mapped_column(String(20))
     bar_ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # apertura barra del segnale
@@ -214,7 +214,7 @@ class SignalEvent(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     signal_id: Mapped[int] = mapped_column(BigInteger)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    type: Mapped[str] = mapped_column(String(16))
+    type: Mapped[str] = mapped_column(String(24))
     price: Mapped[Decimal | None] = mapped_column(PRICE, nullable=True)
     lots: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=0)
     note: Mapped[str] = mapped_column(String(200), default="")
@@ -313,3 +313,61 @@ class AccessLog(Base):
     event: Mapped[str] = mapped_column(String(24))
     path: Mapped[str] = mapped_column(String(120), default="")
     user_agent: Mapped[str] = mapped_column(String(200), default="")
+
+
+class SpreadStat(Base):
+    """Spread osservato (ask-bid) aggregato per minuto. Solo quotazioni bid/ask reali del provider."""
+
+    __tablename__ = "spread_stats"
+    __table_args__ = (PrimaryKeyConstraint("symbol", "minute"),)
+
+    symbol: Mapped[str] = mapped_column(String(16))
+    minute: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(32))
+    n: Mapped[int] = mapped_column(Integer)
+    avg: Mapped[Decimal] = mapped_column(PRICE)
+    min: Mapped[Decimal] = mapped_column(PRICE)
+    max: Mapped[Decimal] = mapped_column(PRICE)
+    last_bid: Mapped[Decimal] = mapped_column(PRICE)
+    last_ask: Mapped[Decimal] = mapped_column(PRICE)
+
+
+class RadarSnapshot(Base):
+    """Snapshot deterministico di una decisione (stessi input = stesso id = sha1 del contenuto canonico)."""
+
+    __tablename__ = "radar_snapshots"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # istante della decisione
+    kind: Mapped[str] = mapped_column(String(16))  # signal | blocked
+    signal_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MacroBar(Base):
+    """Barre di strumenti macro (DXY, US10Y) dal provider macro. Nessun dato inventato: vuota se non collegato."""
+
+    __tablename__ = "macro_bars"
+    __table_args__ = (PrimaryKeyConstraint("symbol", "timeframe", "ts_open"),)
+
+    symbol: Mapped[str] = mapped_column(String(16))
+    timeframe: Mapped[str] = mapped_column(String(4))
+    ts_open: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    open: Mapped[Decimal] = mapped_column(PRICE)
+    high: Mapped[Decimal] = mapped_column(PRICE)
+    low: Mapped[Decimal] = mapped_column(PRICE)
+    close: Mapped[Decimal] = mapped_column(PRICE)
+    source: Mapped[str] = mapped_column(String(32))
+
+
+class SystemEvent(Base):
+    """Registro eventi di sistema (es. CIRCUIT BREAKER ATTIVATO). `key` unica = idempotenza."""
+
+    __tablename__ = "system_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    kind: Mapped[str] = mapped_column(String(32))
+    key: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True)
+    detail: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)

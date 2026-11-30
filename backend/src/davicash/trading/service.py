@@ -17,20 +17,27 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from davicash.analysis.flow.types import FBar
+from davicash.analysis.spread import trading_day
 from davicash.core import appconfig
 from davicash.data import repository as repo
 from davicash.data.pubsub import notify as pg_notify
 from davicash.data.timeframes import TF_MINUTES, session_origin
-from davicash.models import Candle, Setting, Signal, SignalEvent, SystemHeartbeat
+from davicash.models import Candle, Setting, Signal, SignalEvent, SystemEvent, SystemHeartbeat
 from davicash.news.engine import NewsParams, blackout
 from davicash.news.service import load_events
 from davicash.notify import messages as msg
 from davicash.notify.telegram import enqueue
+from davicash.radar.adjust import RadarCtx
+from davicash.radar.service import load_macro, load_slippage, save_snapshot, snapshot_payload
+from davicash.radar.trading import breaker_state
+from davicash.radar.view import build_view, radar_tfs
 from davicash.trading.context import build_context
 from davicash.trading.paper import SimEvent, TradeResult, simulate
 from davicash.trading.params import (
     STRATEGY_VERSION,
+    DecayParams,
     InstrumentSpec,
+    RadarParams,
     RiskParams,
     SimParams,
     StrategyParams,
@@ -50,6 +57,8 @@ EVENT_CATEGORY = {
     "be": "sl_hit",
     "cancelled": "cancelled",
     "expired": "cancelled",
+    "invalidated": "cancelled",
+    "liquidity_consumed": "cancelled",
 }
 
 
@@ -75,6 +84,8 @@ def plan_from_dict(d: dict[str, Any]) -> TradePlan:
         d["space_r"],
         tuple(d["entry_zone"]) if d.get("entry_zone") else None,
         list(d.get("notes", [])),
+        liquidity_ref=d.get("liquidity_ref"),
+        liquidity_source=d.get("liquidity_source", ""),
     )
 
 
@@ -99,6 +110,7 @@ def decision_json(d: Decision, mode: str) -> dict[str, Any]:
         "warnings": d.warnings,
         "explanation": d.explanation,
         "families": d.families,
+        "radar": d.radar,
         "mode": mode,
         "plan": d.plan.to_dict() if d.plan else None,
         "confs": {
@@ -145,7 +157,7 @@ class TradingService:
         hb = (
             await s.execute(select(SystemHeartbeat).where(SystemHeartbeat.component == "feed"))
         ).scalar_one_or_none()
-        data_ok, spread = False, None
+        data_ok, spread, spread_median = False, None, None
         if hb is not None:
             hbd: dict[str, Any] = dict(hb.detail)
             st: dict[str, Any] = hbd.get("status", {})
@@ -156,12 +168,21 @@ class TradingService:
                 alive and st.get("connection") == "connected" and st.get("freshness") == "fresh"
             )
             tick: dict[str, Any] = hbd.get("tick") or {}
-            if tick.get("bid") and tick.get("ask"):
+            sp: dict[str, Any] = hbd.get("spread") or {}
+            if sp.get("current"):
+                # spread osservato dal tracker (solo quotazioni bid/ask reali e fresche)
+                spread = float(sp["current"]["usd"])
+                if sp.get("state") != "learning" and sp.get("median"):
+                    spread_median = float(sp["median"]["usd"])
+            elif tick.get("bid") and tick.get("ask") and "spread" not in hbd:
                 spread = float(tick["ask"]) - float(tick["bid"])
         events = await load_events(s, now - timedelta(hours=3), now + timedelta(hours=3))
         bo = blackout(now, events, news_p)
         return GateInputs(
-            data_ok=data_ok, spread_observed=spread, news_blackout=bo.reason if bo.active else None
+            data_ok=data_ok,
+            spread_observed=spread,
+            spread_median=spread_median,
+            news_blackout=bo.reason if bo.active else None,
         )
 
     async def _load_bars(self, s: AsyncSession, tfs: set[str]) -> dict[str, list[FBar]]:
@@ -180,9 +201,13 @@ class TradingService:
             inst: InstrumentSpec = await appconfig.load(s, "instrument")
             sim: SimParams = await appconfig.load(s, "sim")
             news_p: NewsParams = await appconfig.load(s, "news")
+            decay: DecayParams = await appconfig.load(s, "decay")
+            radar_p: RadarParams = await appconfig.load(s, "radar")
         for tf in strat.signal_tfs:
             async with self.sm() as s:
-                bars = await self._load_bars(s, {tf, *strat.htf_map.get(tf, ())})
+                bars = await self._load_bars(
+                    s, {tf, *strat.htf_map.get(tf, ()), *radar_tfs(radar_p)}
+                )
                 ctx = build_context(bars, strat, set(bars))
                 S = ctx.states[tf]
                 if not S.bars:
@@ -190,7 +215,16 @@ class TradingService:
                 i = len(S.bars) - 1
                 acct = await self.account_state(s, now)
                 gates = await self.gate_inputs(s, now, news_p)
-                dec = decide(ctx, tf, i, strat, risk, inst, acct, gates)
+                view = build_view(
+                    ctx,
+                    S.close_ts[i],
+                    radar_p,
+                    strat.min_bars,
+                    macro=await load_macro(s, self.symbol, radar_p),
+                    slippage=await load_slippage(s),
+                )
+                dec = decide(ctx, tf, i, strat, risk, inst, acct, gates, RadarCtx(view, radar_p))
+                await self._put_setting(s, "radar:view", {**view, "evaluated_at": now.isoformat()})
                 payload = decision_json(dec, mode)
                 await self._put_setting(
                     s, f"evaluation:{tf}", {**payload, "evaluated_at": now.isoformat()}
@@ -198,7 +232,16 @@ class TradingService:
                 created = None
                 if mode == "paper" and dec.kind == "signal":
                     created = await self._create_signal(
-                        s, dec, S.close_ts[i], strat, risk, inst, sim, mode
+                        s, dec, S.close_ts[i], strat, risk, inst, sim, decay, mode
+                    )
+                if dec.radar.get("applied") and (
+                    dec.kind == "signal" or (dec.kind == "blocked" and dec.radar.get("blocks"))
+                ):
+                    snap = snapshot_payload(
+                        dec.kind, tf, STRATEGY_VERSION, payload, view, radar_p.to_dict()
+                    )
+                    payload["radar"]["snapshot_id"] = await save_snapshot(
+                        s, S.close_ts[i], dec.kind, snap, created
                     )
                 await s.commit()
                 out.append({**payload, "signal_id": created})
@@ -213,6 +256,7 @@ class TradingService:
         risk: RiskParams,
         inst: InstrumentSpec,
         sim: SimParams,
+        decay: DecayParams,
         mode: str,
     ) -> int | None:
         assert d.plan is not None and d.fingerprint is not None
@@ -246,11 +290,17 @@ class TradingService:
             "families": d.families,
             "confs": decision_json(d, mode)["confs"],
             "plan": plan,
-            "decision": {"scores": d.scores, "warnings": d.warnings, "level": d.level},
+            "decision": {
+                "scores": d.scores,
+                "warnings": d.warnings,
+                "level": d.level,
+                "radar": d.radar,
+            },
             "params_snapshot": {
                 "strategy": strat.to_dict(),
                 "risk": risk.to_dict(),
                 "sim": sim.to_dict(),
+                "decay": decay.to_dict(),
                 "instrument": asdict(inst),
             },
         }
@@ -298,10 +348,75 @@ class TradingService:
             stmt.on_conflict_do_update(index_elements=["key"], set_={"value": stmt.excluded.value})
         )
 
+    # ---------- circuit breaker ----------
+    async def check_breaker(self, now: datetime) -> dict[str, Any]:
+        """Limite di perdita giornaliero: se raggiunto registra l'evento (una volta al giorno), avvisa e annulla gli
+        ordini NON ancora eseguiti. Le posizioni già aperte non vengono toccate."""
+        async with self.sm() as s:
+            risk: RiskParams = await appconfig.load(s, "risk")
+            acct = await self.account_state(s, now)
+            st = breaker_state(acct.realized_pnl_today, risk)
+            if st["state"] == "tripped":
+                day = trading_day(now)
+                new = (
+                    await s.execute(
+                        insert(SystemEvent)
+                        .values(
+                            ts=now,
+                            kind="circuit_breaker",
+                            key=f"cb:{day}",
+                            detail={**st, "day": day},
+                        )
+                        .on_conflict_do_nothing(index_elements=["key"])
+                        .returning(SystemEvent.id)
+                    )
+                ).scalar_one_or_none()
+                if new is not None:
+                    await enqueue(
+                        s,
+                        f"cb:{day}",
+                        "circuit_breaker",
+                        msg.breaker_text(day, st["loss"], st["limit"], st["pct_used"]),
+                    )
+                for x in (
+                    (
+                        await s.execute(
+                            select(Signal).where(
+                                Signal.status == "pending", Signal.filled.is_(False)
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                ):
+                    why = "CIRCUIT BREAKER ATTIVATO: nuove aperture bloccate"
+                    x.status, x.closed_ts, x.updated_at = "cancelled", now, now
+                    x.result = {
+                        **dict(x.result or {}),
+                        "decay": {"reason_code": "circuit_breaker", "reason": why},
+                    }
+                    await s.execute(
+                        insert(SignalEvent)
+                        .values(
+                            signal_id=x.id, ts=now, type="cancelled", price=None, lots=0, note=why
+                        )
+                        .on_conflict_do_nothing(index_elements=["signal_id", "ts", "type"])
+                    )
+                    await enqueue(
+                        s,
+                        f"sig:{x.id}:cancelled",
+                        "cancelled",
+                        msg.event_text(signal_dict(x), "cancelled", None, None, why),
+                        x.id,
+                    )
+            await s.commit()
+        return st
+
     # ---------- ciclo di vita ----------
     async def update_lifecycle(self, now: datetime) -> int:
         """Ricalcola l'esito dei segnali attivi con la STESSA simulazione del backtest sulle M1 reali; registra gli eventi nuovi."""
         changed = 0
+        await self.check_breaker(now)
         async with self.sm() as s:
             ids = [
                 r
@@ -325,6 +440,10 @@ class TradingService:
                     }
                 )
                 sim = SimParams(**snap["sim"])
+                decay = DecayParams(
+                    **snap.get("decay", {})
+                )  # segnali precedenti: valori predefiniti
+                max_bars = int(snap["strategy"].get("validity_bars", 8))
                 inst = InstrumentSpec(**snap["instrument"])
                 plan = plan_from_dict(dict(x.plan))
                 m1 = [
@@ -342,7 +461,18 @@ class TradingService:
                         )
                     ).scalars()
                 ]
-                res = simulate(plan, m1, x.created_ts, x.valid_until, risk, inst, sim)
+                res = simulate(
+                    plan,
+                    m1,
+                    x.created_ts,
+                    x.valid_until,
+                    risk,
+                    inst,
+                    sim,
+                    tf_minutes=TF_MINUTES[x.timeframe],
+                    max_bars=max_bars,
+                    decay=decay,
+                )
                 changed += await self._apply(s, x, res, plan, m1, now)
                 await s.commit()
         return changed
@@ -386,6 +516,11 @@ class TradingService:
             "ambiguous_bars": res.ambiguous_bars,
             "notes": res.notes,
             "lots_open": res.lots_open,
+            "decay": res.decay,
+            "mfe": res.mfe,
+            "mae": res.mae,
+            "risk_dist": res.risk_dist,
+            "mgmt": res.mgmt,
         }
         x.updated_at = now
         row = signal_dict(x)

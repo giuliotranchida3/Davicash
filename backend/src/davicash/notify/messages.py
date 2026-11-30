@@ -14,6 +14,8 @@ STATUS_IT = {
     "closed_be": "CHIUSO A PAREGGIO",
     "cancelled": "SEGNALE ANNULLATO",
     "expired": "SEGNALE SCADUTO",
+    "invalidated": "SEGNALE INVALIDATO",
+    "liquidity_consumed": "LIQUIDITÀ CONSUMATA – SEGNALE ANNULLATO",
 }
 MODE_IT = {
     "paper": "PAPER TRADING (simulazione, nessun ordine reale)",
@@ -63,6 +65,8 @@ def event_text(
         "be": "CHIUSO A PAREGGIO",
         "cancelled": "SEGNALE ANNULLATO",
         "expired": "SEGNALE SCADUTO",
+        "invalidated": "SEGNALE INVALIDATO",
+        "liquidity_consumed": "LIQUIDITÀ CONSUMATA – SEGNALE ANNULLATO",
     }.get(kind, kind.upper())
     t = f"DAVICASH – {title}\n\n{s['direction']} XAU/USD {s['timeframe']}"
     if price is not None:
@@ -105,6 +109,16 @@ def news_text(
         f"Previsto: {forecast or 'n/d'} · Precedente: {previous or 'n/d'}\nFonte: {source} ({'confermata' if status == 'confirmed' else 'INDISCREZIONE non confermata'})"
     )
     return t + ("\nNuovi segnali sospesi durante la finestra." if blackout else "")
+
+
+def breaker_text(day: str, loss: float, limit: float, pct: float) -> str:
+    return (
+        "DAVICASH – CIRCUIT BREAKER ATTIVATO\n\n"
+        f"Perdita realizzata nella giornata di trading {day}: {loss:.2f} (limite {limit:.2f}, {pct:.0f}% usato).\n"
+        "Nuovi segnali e nuove aperture BLOCCATI fino alla prossima giornata di trading. "
+        "Le posizioni già aperte non vengono chiuse indiscriminatamente: seguono i loro stop e target.\n"
+        "Modalità: PAPER (simulazione, nessun ordine reale)"
+    )
 
 
 def connection_text(problem: bool, detail: str) -> str:

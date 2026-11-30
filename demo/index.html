@@ -18,7 +18,7 @@ header#top{top:var(--rib,28px)}
 </style>
 </head>
 <body>
-<div id="demo-ribbon">DEMO · prezzi, segnali e statistiche sono SIMULATI <span>(COT e calendario: dati reali) · nessun ordine reale</span></div>
+<div id="demo-ribbon">DEMO · prezzi, spread, segnali, Radar e statistiche sono SIMULATI <span>(COT e calendario: dati reali) · nessun ordine reale</span></div>
 <header id="top">
   <div class="brand"><span class="logo">◆</span> DAVICASH <small>XAU/USD</small></div>
   <div id="pills"></div>
@@ -30,9 +30,12 @@ header#top{top:var(--rib,28px)}
 <div id="login" class="overlay" hidden><form class="card login"><div class="brand big">DAVICASH</div><input id="pw" type="password" aria-label="Password"><button class="btn gold" type="submit">Accedi</button><div id="login-err" class="sell"></div></form></div>
 <script src="demo-mock.js"></script>
 <script src="app.js"></script>
+<script src="fib.js"></script>
 <script src="chart.js"></script>
 <script src="flow.js"></script>
+<script src="widgets.js"></script>
 <script src="pages1.js"></script>
+<script src="radar.js"></script>
 <script src="pages2.js"></script>
 <script src="pages3.js"></script>
 <script>DC.start();</script>

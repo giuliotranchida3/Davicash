@@ -92,15 +92,17 @@ async def run_proposal_backtest(
             risk: RiskParams = await appconfig.load(s, "risk")
             inst: InstrumentSpec = await appconfig.load(s, "instrument")
             sim: SimParams = await appconfig.load(s, "sim")
+            decay = await appconfig.load(s, "decay")
+            radar = await appconfig.load(s, "radar")
             pw: dict[str, Any] = dict(prop.params)
             cand = strat.with_weights(**pw["weights"])
             cand.validate()
-            bars, cov = await load_inputs(s, symbol, tf, start, end, strat)
+            bars, cov = await load_inputs(s, symbol, tf, start, end, strat, radar)
             events = await load_events(s, start, end)
         cut = _split(start, end, oos_fraction)
 
         def run(p: StrategyParams, a: datetime, b: datetime) -> dict[str, Any]:
-            r = run_backtest(bars, tf, a, b, p, risk, inst, sim, events, None, cov)
+            r = run_backtest(bars, tf, a, b, p, risk, inst, sim, events, None, cov, decay, radar)
             overall: dict[str, Any] = r.report["overall"]
             return overall
 

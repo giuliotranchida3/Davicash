@@ -189,3 +189,75 @@ async def test_hub_broadcast_drops_dead_clients():
     h.clients = {g, d}
     await h.broadcast("x")
     assert g.sent == ["x"] and d not in h.clients
+
+
+async def _spread_rows():
+    from davicash.models.base import SpreadStat
+
+    async with get_sessionmaker()() as s:
+        await s.execute(delete(SpreadStat).where(SpreadStat.symbol == SYM))
+        await s.commit()
+
+
+async def _spread_detail():
+    async with get_sessionmaker()() as s:
+        hb = await repo.get_heartbeat(s, "feed")
+        return hb.detail["spread"]
+
+
+async def test_feed_publishes_observed_spread_with_source_and_unavailable_on_failure():
+    await clean()
+    await _spread_rows()
+    now = T0 + timedelta(minutes=31)
+    prov = FakeProvider(series(31), bid_ask=True)
+    prov.quote = Quote(now - timedelta(seconds=2), Decimal("100.10"), Decimal("100.30"))
+    svc = FeedService(prov, get_sessionmaker(), settings(), clock=lambda: now)
+    await svc.cycle()
+    sp = await _spread_detail()
+    assert (
+        sp["source"] == "fake" and sp["current"]["usd"] == 0.2 and sp["current"]["points"] == 20.0
+    )
+    assert sp["state"] == "learning"  # poche quotazioni: nessuna baseline, non blocca
+    # provider in errore: dopo 3 fallimenti il feed è disconnesso -> spread NON disponibile
+    prov.error = ProviderError("timeout")
+    for _ in range(3):
+        await svc.cycle()
+    sp = await _spread_detail()
+    assert sp["state"] == "unavailable" and sp["label"] == "FEED NON DISPONIBILE"
+    assert sp["current"] is None and sp["last_known"]["usd"] == 0.2 and sp["last_update"]
+    await _spread_rows()
+    await clean()
+
+
+async def test_feed_without_bid_ask_declares_spread_unavailable_never_invents_it():
+    await clean()
+    now = T0 + timedelta(minutes=31)
+    svc = FeedService(FakeProvider(series(31)), get_sessionmaker(), settings(), clock=lambda: now)
+    await svc.cycle()
+    sp = await _spread_detail()
+    assert sp["state"] == "unavailable" and sp["current"] is None and sp["last_known"] is None
+    assert "non fornisce bid/ask" in sp["reason"]
+    await clean()
+
+
+async def test_feed_persists_closed_minutes_and_restores_baseline_after_restart():
+    from davicash.models.base import SpreadStat
+
+    await clean()
+    await _spread_rows()
+    prov = FakeProvider(series(31), bid_ask=True)
+    now = T0 + timedelta(minutes=31)
+    box = {"t": now}
+    svc = FeedService(prov, get_sessionmaker(), settings(), clock=lambda: box["t"])
+    for k in range(3):  # tre minuti diversi
+        box["t"] = now + timedelta(minutes=k)
+        prov.quote = Quote(box["t"] - timedelta(seconds=1), Decimal("100.10"), Decimal("100.30"))
+        await svc.cycle()
+    async with get_sessionmaker()() as s:
+        rows = (await s.execute(select(SpreadStat).where(SpreadStat.symbol == SYM))).scalars().all()
+    assert len(rows) == 2 and all(float(r.avg) == 0.2 and r.source == "fake" for r in rows)
+    svc2 = FeedService(prov, get_sessionmaker(), settings(), clock=lambda: box["t"])
+    await svc2.cycle()
+    assert len(svc2.spread.samples) >= 3  # baseline ripristinata dal database
+    await _spread_rows()
+    await clean()

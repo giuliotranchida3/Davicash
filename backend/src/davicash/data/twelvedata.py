@@ -107,7 +107,9 @@ class TwelveDataProvider(DataProvider):
         out: list[RawCandle] = []
         try:
             for v in body["values"]:
-                ts = datetime.strptime(v["datetime"][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+                ts = datetime.strptime(
+                    v["datetime"][:19].replace("T", " ") + "+0000", "%Y-%m-%d %H:%M:%S%z"
+                )  # Twelve Data è richiesto in UTC (timezone=UTC nella richiesta)
                 out.append(
                     RawCandle(
                         ts_open=ts.replace(tzinfo=UTC),

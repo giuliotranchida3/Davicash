@@ -16,6 +16,7 @@ from davicash.data.market_hours import utcnow
 from davicash.data.provider import build_provider
 from davicash.engine.orchestrator import (
     assert_mode_safe,
+    macro_loop,
     monitor_loop,
     news_loop,
     notifier_loop,
@@ -68,6 +69,7 @@ async def run() -> None:
             notifier_loop(s),
             monitor_loop(s),
             news_loop(s),
+            macro_loop(s),
         )
     finally:
         await provider.aclose()

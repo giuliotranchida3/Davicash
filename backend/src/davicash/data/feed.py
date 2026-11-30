@@ -12,6 +12,8 @@ from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from davicash.analysis.spread import MinuteAgg, SpreadTracker
+from davicash.core import appconfig
 from davicash.core.config import Settings
 from davicash.data import repository as repo
 from davicash.data.ingestion import Ingestor
@@ -53,6 +55,8 @@ class FeedService:
         self.last_candle: RawCandle | None = None
         self.last_tick: dict[str, Any] | None = None
         self.status: FeedStatus | None = None
+        self.spread = SpreadTracker(source=provider.name)
+        self._spread_warmed = False
 
     # ---------- avvio ----------
     async def startup_backfill(self) -> None:
@@ -118,6 +122,7 @@ class FeedService:
             q = await self.provider.fetch_quote()
             age = max(0.0, (now - q.ts).total_seconds())
             tick = {"ts": q.ts, "bid": q.bid, "ask": q.ask, "mid": q.mid, "kind": "bid_ask"}
+            self.spread.add(q.ts, float(q.bid), float(q.ask))
         elif self.last_candle is not None:
             c = self.last_candle
             age = max(0.0, (now - (c.ts_open + timedelta(minutes=1))).total_seconds())
@@ -168,9 +173,53 @@ class FeedService:
             "poll_interval_s": self._interval(now),
         }
         async with self.sm() as session:
+            detail["spread"] = await self._spread_snapshot(session, now)
             await repo.set_heartbeat(session, "feed", self.status.freshness.value, detail)
             await notify(session, {"type": "feed", **detail})
             await session.commit()
+
+    async def _spread_snapshot(self, session: AsyncSession, now: datetime) -> dict[str, Any]:
+        """Spread osservato: soglie dalle impostazioni di rischio, baseline ripristinata dopo un riavvio."""
+        risk = await appconfig.load(session, "risk")
+        self.spread.warn_mult, self.spread.block_mult = (
+            risk.spread_warn_mult,
+            risk.spread_block_mult,
+        )
+        if not self._spread_warmed:
+            self._spread_warmed = True
+            since = now - timedelta(minutes=self.spread.window_min)
+            rows = await repo.get_spread_minutes(session, self.s.symbol, since)
+            self.spread.warm(
+                [
+                    MinuteAgg(
+                        r.minute,
+                        r.n,
+                        float(r.avg),
+                        float(r.min),
+                        float(r.max),
+                        float(r.last_bid),
+                        float(r.last_ask),
+                    )
+                    for r in rows
+                ]
+            )
+        closed = self.spread.pop_closed_minutes()
+        if closed:
+            await repo.save_spread_minutes(session, self.s.symbol, self.provider.name, closed)
+        assert self.status is not None
+        reason: str | None = None
+        if not self.provider.supports_bid_ask:
+            reason = (
+                f"la fonte «{self.provider.name}» non fornisce bid/ask: "
+                "lo spread reale richiede un provider con quotazioni bid/ask (es. OANDA)"
+            )
+        elif not self.status.market_open:
+            reason = "mercato chiuso"
+        elif not self.status.tradable_data:
+            reason = self.status.last_error or f"dati {self.status.freshness.value}"
+        return self.spread.snapshot(
+            now, feed_ok=self.status.tradable_data, unavailable_reason=reason
+        )
 
     async def _initial_backfill(self) -> None:
         try:

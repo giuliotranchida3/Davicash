@@ -22,6 +22,9 @@ class Target:
     r: float
 
 
+LIQUIDITY_SOURCES = ("massimo precedente", "minimo precedente", "Equal Highs", "Equal Lows")
+
+
 @dataclass
 class TradePlan:
     direction: str  # bull | bear
@@ -43,6 +46,9 @@ class TradePlan:
     space_r: float | None
     entry_zone: tuple[float, float] | None = None
     notes: list[str] = field(default_factory=list)
+    # liquidità-obiettivo (massimo/minimo precedente o Equal Highs/Lows): livello GREZZO, senza margine
+    liquidity_ref: float | None = None
+    liquidity_source: str = ""
 
     @property
     def tps(self) -> list[float]:
@@ -71,6 +77,8 @@ class TradePlan:
             "space_r": self.space_r,
             "entry_zone": self.entry_zone,
             "notes": self.notes,
+            "liquidity_ref": self.liquidity_ref,
+            "liquidity_source": self.liquidity_source,
         }
 
 
@@ -302,6 +310,10 @@ def plan_trade(
         targets.append(Target(x, tsrc, sgn * (x - entry) / risk_dist))
         last = x
 
+    # liquidità-obiettivo: primo massimo/minimo precedente o Equal Highs/Lows nella direzione del trade.
+    # Si salva il livello GREZZO (senza il margine `target_buffer_atr`): è il prezzo che "consuma" la liquidità.
+    liq = next(((x + sgn * tb, src) for x, src, _h in merged if src in LIQUIDITY_SOURCES), None)
+
     # ---- dimensione (spread e slippage inclusi nel rischio per unità) ----
     risk_amount = rp.capital * rp.risk_per_trade_pct / 100
     sized = size_position(risk_amount, risk_dist + spread + slip, inst)
@@ -328,6 +340,8 @@ def plan_trade(
         space_r,
         entry_zone,
         notes,
+        liquidity_ref=liq[0] if liq else None,
+        liquidity_source=liq[1] if liq else "",
     )
 
 

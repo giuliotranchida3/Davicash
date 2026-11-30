@@ -51,6 +51,33 @@ async def price(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     return await feed_snapshot(session)
 
 
+@router.get("/spread")
+async def spread(
+    minutes: int = Query(120, ge=5, le=1440),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Spread osservato: stato attuale (dal feed) e storico al minuto (solo quotazioni bid/ask reali)."""
+    snap = await feed_snapshot(session)
+    s = get_settings()
+    since = datetime.now(UTC) - timedelta(minutes=minutes)
+    rows = await repo.get_spread_minutes(session, s.symbol, since)
+    return {
+        "snapshot": snap.get("spread"),
+        "feed_available": snap.get("available", False),
+        "history": [
+            {
+                "t": r.minute.isoformat(),
+                "avg": float(r.avg),
+                "min": float(r.min),
+                "max": float(r.max),
+                "n": r.n,
+            }
+            for r in rows
+        ],
+        "source": rows[-1].source if rows else (snap.get("spread") or {}).get("source"),
+    }
+
+
 @router.get("/candles")
 async def candles(
     timeframe: str = "M1",

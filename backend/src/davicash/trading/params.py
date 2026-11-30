@@ -9,7 +9,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-STRATEGY_VERSION = "strategy-1"
+STRATEGY_VERSION = (
+    "strategy-2"  # 2: Time-Decay (scadenza a candele, TP1 pre-ingresso, liquidità consumata)
+)
 
 # Pesi per FAMIGLIA di conferma (somma 100). Ogni famiglia conta al massimo una volta.
 DEFAULT_WEIGHTS: dict[str, float] = {
@@ -103,9 +105,77 @@ class RiskParams:
     min_space_r: float = 1.2  # spazio minimo verso il primo ostacolo (multipli di R)
     tp_min_r: tuple[float, float, float] = (1.0, 1.8, 2.8)
     target_buffer_atr: float = 0.10  # TP posti poco PRIMA del livello
-    tp_split: tuple[float, float, float] = (0.4, 0.3, 0.3)
+    tp_split: tuple[float, float, float] = (
+        0.4,
+        0.4,
+        0.2,
+    )  # quote dei lotti a TP1/TP2/TP3 (somma 1)
     breakeven_after_tp1: bool = True
+    breakeven_net: bool = True  # il pareggio dopo TP1 copre le commissioni (pareggio NETTO); senza commissioni = pareggio semplice
     cluster_atr: float = 0.2  # target entro 0.2 ATR vengono fusi
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class DecayParams:
+    """Time-Decay dei segnali IN ATTESA (mai delle operazioni già eseguite).
+
+    Il numero di candele di validità è `StrategyParams.validity_bars` (candele del timeframe del segnale).
+    Qui sono gli interruttori delle altre due regole."""
+
+    tp1_before_entry: bool = (
+        True  # annulla se il prezzo raggiunge TP1 senza aver mai eseguito l'ingresso
+    )
+    liquidity_check: bool = (
+        True  # annulla se la liquidità-obiettivo viene raggiunta prima dell'ingresso
+    )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RadarParams:
+    """Radar: filtri e correzioni del punteggio che il motore decisionale applica a OGNI segnale.
+
+    Penalità e soglie sono PUNTI DI PARTENZA ragionati, NON validati: vanno verificati con il backtest.
+    Regola d'oro: un'informazione già contata da una famiglia di conferme (es. contesto HTF) non viene contata due volte:
+    qui agisce solo come penalità/blocco, mai come bonus."""
+
+    enabled: bool = True  # master: se False il motore ignora il Radar (restano le sue letture)
+    # --- A: sessioni e Killzone ---
+    session_filter: bool = (
+        False  # se True: nuovi segnali solo con almeno una sessione abilitata attiva
+    )
+    sess_tokyo: bool = True
+    sess_london: bool = True
+    sess_newyork: bool = True
+    post_kz_minutes: int = (
+        180  # «dopo una Killzone» = entro N minuti dalla fine dell'ultima Killzone abilitata
+    )
+    post_kz_penalty: float = 5.0  # punti sottratti dal punteggio
+    # --- C: bias multi-timeframe e liquidità HTF ---
+    bias_tfs: tuple[str, ...] = ("M15", "H1", "H4")
+    bias_min_alignment: float = 0.34  # sotto questa quota di TF concordi con il segnale: penalità
+    bias_penalty: float = 8.0
+    levels_consumed_penalty: float = 6.0  # la liquidità HTF dal lato del target è già stata presa
+    # --- D: regime di volatilità ---
+    vol_window_bars: int = 1000  # finestra storica del percentile (barre M15)
+    vol_low_pct: float = 20.0
+    vol_high_pct: float = 80.0
+    vol_extreme_pct: float = 95.0
+    vol_low_penalty: float = 5.0
+    vol_extreme_penalty: float = 10.0
+    vol_extreme_block: bool = False  # se True: volatilità estrema blocca il segnale
+    # --- E: macro (DXY / US10Y) ---
+    macro_enabled: bool = True
+    corr_windows: tuple[int, int, int] = (16, 96, 480)  # barre M15: 4 ore, 1 giorno, 5 giorni
+    corr_min_abs: float = 0.3  # sotto: correlazione non significativa
+    macro_div_penalty: float = 5.0
+    # --- E: slippage ---
+    slippage_warn_atr: float = 0.15  # slippage medio osservato oltre il 15% dell'ATR: avviso
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
